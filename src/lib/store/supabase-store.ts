@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
 import { computeExpiryIso, detectFileKind, detectTextKind, normalizeTags } from '@/lib/detect';
 import { enrichUrlMeta } from '@/lib/link-preview';
-import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import type {
   CreateTextItemInput,
@@ -12,6 +12,19 @@ import type {
   UpdateItemInput,
 } from '@/lib/types';
 import type { FilePayload, TrayStore } from './types';
+
+function createAnonClient() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    }
+  );
+}
 
 const BUCKET = 'tray-files';
 
@@ -316,93 +329,25 @@ export const supabaseStore: TrayStore = {
   },
 
   async getPublicShare(token: string, countView = false): Promise<PublicShareResponse> {
-    const admin = createSupabaseAdminClient();
-    const { data, error } = await admin
-      .from('tray_items')
-      .select('*')
-      .eq('share_token', token)
-      .eq('share_enabled', true)
-      .maybeSingle();
-
+    const anon = createAnonClient();
+    const { data, error } = await anon.rpc('get_public_tray_share', {
+      p_token: token,
+      p_count_view: countView,
+    });
     if (error || !data) return { status: 'not_found' };
-    const item = mapRow(data as DbRow);
-
-    if (isExpired(item.shareExpiresAt)) return { status: 'expired' };
-    if (item.shareBurnedAt) return { status: 'burned' };
-
-    if (item.shareBurnAfterView) {
-      return {
-        status: 'requires_reveal',
-        preview: {
-          kind: item.kind,
-          title: item.title,
-          fileName: item.fileName,
-          fileSize: item.fileSize,
-          shareExpiresAt: item.shareExpiresAt,
-        },
-      };
-    }
-
-    if (countView) {
-      await admin
-        .from('tray_items')
-        .update({ share_views: item.shareViews + 1 })
-        .eq('id', item.id);
-    }
-
-    return {
-      status: 'ready',
-      item: {
-        id: item.id,
-        kind: item.kind,
-        title: item.title,
-        content: item.content,
-        language: item.language,
-        url: item.url,
-        urlMeta: item.urlMeta,
-        fileName: item.fileName,
-        fileSize: item.fileSize,
-        mimeType: item.mimeType,
-        shareExpiresAt: item.shareExpiresAt,
-        shareBurnAfterView: item.shareBurnAfterView,
-        shareViews: countView ? item.shareViews + 1 : item.shareViews,
-        createdAt: item.createdAt,
-      },
-    };
+    return data as PublicShareResponse;
   },
 
   async revealBurnShare(token: string): Promise<PublicShareResponse> {
-    const admin = createSupabaseAdminClient();
-    const now = new Date().toISOString();
+    const anon = createAnonClient();
+    const { data, error } = await anon.rpc('reveal_burn_tray_share', {
+      p_token: token,
+    });
+    if (error || !data) return { status: 'not_found' };
 
-    const { data: existingData } = await admin
-      .from('tray_items')
-      .select('*')
-      .eq('share_token', token)
-      .eq('share_enabled', true)
-      .maybeSingle();
-
-    if (!existingData) return { status: 'not_found' };
-    const existing = mapRow(existingData as DbRow);
-    if (isExpired(existing.shareExpiresAt)) return { status: 'expired' };
-    if (existing.shareBurnedAt) return { status: 'burned' };
-
-    const { data: updatedData, error } = await admin
-      .from('tray_items')
-      .update({
-        share_burned_at: now,
-        share_views: existing.shareViews + 1,
-      })
-      .eq('id', existing.id)
-      .is('share_burned_at', null)
-      .select('*')
-      .maybeSingle();
-
-    if (error || !updatedData) return { status: 'burned' };
-    const item = mapRow(updatedData as DbRow);
-
+    const result = data as PublicShareResponse & { hasFile?: boolean };
     let downloadTicket: string | undefined;
-    if (item.filePath) {
+    if (result.status === 'ready' && result.hasFile) {
       downloadTicket = randomBytes(16).toString('hex');
       downloadTickets.set(downloadTicket, {
         token,
@@ -411,24 +356,10 @@ export const supabaseStore: TrayStore = {
     }
 
     return {
-      status: 'ready',
+      status: result.status,
+      item: result.item,
+      preview: result.preview,
       downloadTicket,
-      item: {
-        id: item.id,
-        kind: item.kind,
-        title: item.title,
-        content: item.content,
-        language: item.language,
-        url: item.url,
-        urlMeta: item.urlMeta,
-        fileName: item.fileName,
-        fileSize: item.fileSize,
-        mimeType: item.mimeType,
-        shareExpiresAt: item.shareExpiresAt,
-        shareBurnAfterView: item.shareBurnAfterView,
-        shareViews: item.shareViews,
-        createdAt: item.createdAt,
-      },
     };
   },
 
@@ -436,38 +367,37 @@ export const supabaseStore: TrayStore = {
     token: string,
     ticket?: string | null
   ): Promise<FilePayload | null> {
-    const admin = createSupabaseAdminClient();
-    const { data, error } = await admin
-      .from('tray_items')
-      .select('*')
-      .eq('share_token', token)
-      .eq('share_enabled', true)
-      .maybeSingle();
-
-    if (error || !data) return null;
-    const item = mapRow(data as DbRow);
-    if (!item.filePath || isExpired(item.shareExpiresAt)) return null;
-
-    if (item.shareBurnAfterView) {
-      if (!ticket) return null;
+    const anon = createAnonClient();
+    let allowRecentlyBurned = false;
+    if (ticket) {
       const entry = downloadTickets.get(ticket);
-      if (!entry || entry.token !== token || entry.expiresAt < Date.now()) {
-        return null;
+      if (entry && entry.token === token && entry.expiresAt >= Date.now()) {
+        allowRecentlyBurned = true;
       }
-    } else if (item.shareBurnedAt) {
-      return null;
     }
 
-    const { data: blob, error: dlError } = await admin.storage
+    const { data: meta, error } = await anon.rpc('get_public_tray_file_meta', {
+      p_token: token,
+      p_allow_recently_burned: allowRecentlyBurned,
+    });
+    if (error || !meta) return null;
+
+    const { filePath, fileName, mimeType } = meta as {
+      filePath: string;
+      fileName: string;
+      mimeType: string;
+    };
+
+    const { data: blob, error: dlError } = await anon.storage
       .from(BUCKET)
-      .download(item.filePath);
+      .download(filePath);
     if (dlError || !blob) return null;
 
     const arrayBuffer = await blob.arrayBuffer();
     return {
       buffer: Buffer.from(arrayBuffer),
-      fileName: item.fileName || 'download',
-      mimeType: item.mimeType || 'application/octet-stream',
+      fileName: fileName || 'download',
+      mimeType: mimeType || 'application/octet-stream',
     };
   },
 };
