@@ -1,17 +1,26 @@
 'use client';
 
-import { Inbox, Search, UploadCloud, X } from 'lucide-react';
+import {
+  Code2,
+  FileText,
+  Globe,
+  Image as ImageIcon,
+  Inbox,
+  Link2,
+  Search,
+  Settings,
+  StickyNote,
+  UploadCloud,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
-import type { ItemKind, TrayItem, ViewMode } from '@/lib/types';
+import type { ItemKind, TrayItem } from '@/lib/types';
 import { Composer } from './Composer';
 import { ItemCard } from './ItemCard';
 import { LightboxModal } from './LightboxModal';
-import { MobileNav } from './MobileNav';
-import { SetupModal } from './SetupModal';
+import { SettingsModal } from './SettingsModal';
 import { ShareModal } from './ShareModal';
-import { Sidebar } from './Sidebar';
-import { ThemeToggle } from './ThemeToggle';
 import { ToastContainer, type ToastMessage } from './ToastContainer';
 
 export function TrayApp({
@@ -24,13 +33,14 @@ export function TrayApp({
   userEmail?: string | null;
 }) {
   const [items, setItems] = useState<TrayItem[]>(initialItems);
-  const [view, setView] = useState<ViewMode>('active');
+  const [showArchive, setShowArchive] = useState(false);
+  const [onlyPublic, setOnlyPublic] = useState(false);
   const [search, setSearch] = useState('');
   const [kindFilter, setKindFilter] = useState<ItemKind | 'all'>('all');
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [shareItem, setShareItem] = useState<TrayItem | null>(null);
-  const [setupOpen, setSetupOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{
     src: string;
     title: string | null;
@@ -199,14 +209,12 @@ export function TrayApp({
         }
       }
 
-      // Always intercept pasted images/files even when focused in composer
       if (files.length > 0) {
         e.preventDefault();
         await handleUploadFiles(files);
         return;
       }
 
-      // If focused in an input/textarea, let normal text paste happen
       if (isEditable) return;
 
       const text = dt.getData('text/plain');
@@ -277,7 +285,7 @@ export function TrayApp({
 
       if (e.key === 'Escape') {
         setShareItem(null);
-        setSetupOpen(false);
+        setSettingsOpen(false);
         setLightbox(null);
         if (isEditable) (target as HTMLElement).blur();
         return;
@@ -290,7 +298,7 @@ export function TrayApp({
         searchRef.current?.focus();
       } else if (e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        setView('active');
+        setShowArchive(false);
         composerRef.current?.focus();
       }
     };
@@ -299,12 +307,12 @@ export function TrayApp({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const counts = useMemo(
-    () => ({
-      active: items.filter((i) => !i.archived).length,
-      shared: items.filter((i) => !i.archived && i.shareEnabled).length,
-      archive: items.filter((i) => i.archived).length,
-    }),
+  const publicCount = useMemo(
+    () => items.filter((i) => !i.archived && i.shareEnabled).length,
+    [items]
+  );
+  const archiveCount = useMemo(
+    () => items.filter((i) => i.archived).length,
     [items]
   );
 
@@ -322,13 +330,13 @@ export function TrayApp({
     const q = search.trim().toLowerCase();
     return items
       .filter((item) => {
-        if (view === 'archive') {
+        if (showArchive) {
           if (!item.archived) return false;
-        } else if (view === 'shared') {
-          if (item.archived || !item.shareEnabled) return false;
         } else {
           if (item.archived) return false;
         }
+
+        if (onlyPublic && !item.shareEnabled) return false;
 
         if (kindFilter !== 'all') {
           if (kindFilter === 'markdown') {
@@ -360,7 +368,7 @@ export function TrayApp({
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       });
-  }, [items, view, kindFilter, activeTag, search]);
+  }, [items, showArchive, onlyPublic, kindFilter, activeTag, search]);
 
   const handleSignOut =
     mode === 'supabase'
@@ -371,166 +379,230 @@ export function TrayApp({
         }
       : undefined;
 
+  const typeFilters: { id: ItemKind | 'all'; label: string; icon: React.ReactNode }[] = [
+    { id: 'markdown', label: 'Notes', icon: <StickyNote className="h-3.5 w-3.5" /> },
+    { id: 'code', label: 'Code', icon: <Code2 className="h-3.5 w-3.5" /> },
+    { id: 'link', label: 'Links', icon: <Link2 className="h-3.5 w-3.5" /> },
+    { id: 'image', label: 'Images', icon: <ImageIcon className="h-3.5 w-3.5" /> },
+    { id: 'file', label: 'Files', icon: <FileText className="h-3.5 w-3.5" /> },
+  ];
+
+  const hasFilters = onlyPublic || kindFilter !== 'all' || activeTag !== null;
+
   return (
-    <div className="flex min-h-screen bg-zinc-50 dark:bg-zinc-950">
-      <Sidebar
-        view={view}
-        onViewChange={setView}
-        kindFilter={kindFilter}
-        onKindFilterChange={setKindFilter}
-        activeTag={activeTag}
-        onTagChange={setActiveTag}
-        allTags={allTags}
-        counts={counts}
-        mode={mode}
-        onOpenSetup={() => setSetupOpen(true)}
-        onSignOut={handleSignOut}
-      />
-
-      <main className="min-w-0 flex-1 overflow-x-hidden pb-24 lg:pb-10">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-zinc-200 bg-zinc-50/85 px-4 py-3 backdrop-blur-md sm:px-6 dark:border-zinc-800 dark:bg-zinc-950/85">
-          <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
-            <div className="flex items-center gap-2 lg:hidden">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950">
-                <Inbox className="h-3.5 w-3.5" />
-              </div>
-              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                Tray
-              </span>
+    <div className="min-h-screen overflow-x-hidden bg-zinc-50 dark:bg-zinc-950">
+      {/* Centered Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-zinc-50/85 px-4 py-3 backdrop-blur-md sm:px-6 dark:border-zinc-800 dark:bg-zinc-950/85">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setShowArchive(false);
+              setOnlyPublic(false);
+              setKindFilter('all');
+              setActiveTag(null);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="flex shrink-0 items-center gap-2 rounded-lg transition hover:opacity-80"
+          >
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950">
+              <Inbox className="h-4 w-4" />
             </div>
+            <span className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              Tray
+            </span>
+          </button>
 
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              <input
-                ref={searchRef}
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search notes, code, links, files... (/)"
-                className="w-full rounded-xl border border-zinc-200 bg-white py-1.5 pr-8 pl-9 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            <ThemeToggle />
-          </div>
-        </header>
-
-        <div className="mx-auto max-w-4xl space-y-5 px-4 pt-5 sm:px-6">
-          {view === 'active' && (
-            <Composer
-              inputRef={composerRef}
-              onCreateText={handleCreateText}
-              onUploadFiles={handleUploadFiles}
-              onToast={(t) => pushToast(t, 'info')}
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <input
+              ref={searchRef}
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search notes, code, links, files... (/)"
+              className="w-full rounded-xl border border-zinc-200 bg-white py-1.5 pr-8 pl-9 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
             />
-          )}
-
-          {view === 'archive' && (
-            <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
-              <span className="font-medium text-zinc-700 dark:text-zinc-300">
-                Viewing Archive
-              </span>
+            {search && (
               <button
                 type="button"
-                onClick={() => setView('active')}
-                className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                onClick={() => setSearch('')}
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
               >
-                Back to Tray
+                <X className="h-3.5 w-3.5" />
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
-          {/* Active Filters */}
-          {(activeTag || kindFilter !== 'all') && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-              <span>Filtering by:</span>
-              {kindFilter !== 'all' && (
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Settings"
+            title="Settings"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Centered Single-Column Main */}
+      <main className="mx-auto max-w-3xl space-y-4 px-4 pt-5 pb-12 sm:px-6">
+        {!showArchive ? (
+          <Composer
+            inputRef={composerRef}
+            onCreateText={handleCreateText}
+            onUploadFiles={handleUploadFiles}
+            onToast={(t) => pushToast(t, 'info')}
+          />
+        ) : (
+          <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+            <span className="font-medium text-zinc-700 dark:text-zinc-300">
+              Viewing Archive
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowArchive(false)}
+              className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              Back to Tray
+            </button>
+          </div>
+        )}
+
+        {/* Inline Filter Strip */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyPublic(false);
+                setKindFilter('all');
+              }}
+              className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${
+                !onlyPublic && kindFilter === 'all'
+                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                  : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
+              }`}
+            >
+              All
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOnlyPublic((v) => !v)}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+                onlyPublic
+                  ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950'
+                  : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Public
+              {publicCount > 0 && (
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    onlyPublic
+                      ? 'bg-white/20 text-white dark:bg-zinc-950/20 dark:text-zinc-950'
+                      : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                  }`}
+                >
+                  {publicCount}
+                </span>
+              )}
+            </button>
+
+            {typeFilters.map((f) => {
+              const active = kindFilter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setKindFilter(active ? 'all' : f.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+                    active
+                      ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
+                      : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  {f.icon}
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {allTags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {allTags.map((tag) => {
+                const active = activeTag === tag;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setActiveTag(active ? null : tag)}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] transition ${
+                      active
+                        ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                        : 'border border-zinc-200 bg-white/70 text-zinc-500 hover:border-zinc-300 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    #{tag}
+                  </button>
+                );
+              })}
+              {hasFilters && (
                 <button
                   type="button"
-                  onClick={() => setKindFilter('all')}
-                  className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2.5 py-0.5 font-medium text-indigo-600 dark:text-indigo-300"
+                  onClick={() => {
+                    setOnlyPublic(false);
+                    setKindFilter('all');
+                    setActiveTag(null);
+                  }}
+                  className="ml-1 text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400"
                 >
-                  {kindFilter} <X className="h-3 w-3" />
+                  Clear filters
                 </button>
               )}
-              {activeTag && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTag(null)}
-                  className="inline-flex items-center gap-1 rounded-full bg-zinc-200 px-2.5 py-0.5 font-medium text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200"
-                >
-                  #{activeTag} <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Items Feed */}
-          {visibleItems.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-zinc-200 bg-white/50 p-10 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
-              <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-                {search || activeTag || kindFilter !== 'all'
-                  ? 'No matching items'
-                  : view === 'shared'
-                  ? 'No shared links yet'
-                  : view === 'archive'
-                  ? 'Archive is empty'
-                  : 'Your Tray is empty'}
-              </p>
-              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                {view === 'active'
-                  ? 'Paste a screenshot (⌘V), drop a file, or type a quick note above.'
-                  : 'Items you share or archive will appear here.'}
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {visibleItems.map((item) => (
-                <ItemCard
-                  key={item.id}
-                  item={item}
-                  onUpdate={handleUpdate}
-                  onDelete={handleDelete}
-                  onOpenShare={setShareItem}
-                  onOpenLightbox={(src, title, downloadHref) =>
-                    setLightbox({ src, title, downloadHref })
-                  }
-                  onTagClick={(tag) => setActiveTag(tag)}
-                  onToast={(t) => pushToast(t)}
-                />
-              ))}
             </div>
           )}
         </div>
-      </main>
 
-      <MobileNav
-        view={view}
-        onViewChange={setView}
-        onScrollToComposer={() => {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-          setTimeout(() => composerRef.current?.focus(), 150);
-        }}
-        sharedCount={counts.shared}
-        archiveCount={counts.archive}
-        kindFilter={kindFilter}
-        onKindFilterChange={setKindFilter}
-        activeTag={activeTag}
-        onTagChange={setActiveTag}
-        allTags={allTags}
-        mode={mode}
-        onOpenSetup={() => setSetupOpen(true)}
-      />
+        {/* Items Feed */}
+        {visibleItems.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-200 bg-white/50 p-10 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
+            <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+              {search || hasFilters
+                ? 'No matching items'
+                : showArchive
+                ? 'Archive is empty'
+                : 'Your Tray is empty'}
+            </p>
+            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+              {!showArchive
+                ? 'Paste a screenshot (⌘V), drop a file, or type a quick note above.'
+                : 'Items you archive will appear here.'}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {visibleItems.map((item) => (
+              <ItemCard
+                key={item.id}
+                item={item}
+                onUpdate={handleUpdate}
+                onDelete={handleDelete}
+                onOpenShare={setShareItem}
+                onOpenLightbox={(src, title, downloadHref) =>
+                  setLightbox({ src, title, downloadHref })
+                }
+                onTagClick={(tag) => setActiveTag(tag)}
+                onToast={(t) => pushToast(t)}
+              />
+            ))}
+          </div>
+        )}
+      </main>
 
       {/* Global Drag & Drop Overlay */}
       {dragging && (
@@ -557,11 +629,15 @@ export function TrayApp({
         onToast={(t) => pushToast(t)}
       />
 
-      <SetupModal
-        open={setupOpen}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
         mode={mode}
         userEmail={userEmail}
-        onClose={() => setSetupOpen(false)}
+        showArchive={showArchive}
+        archiveCount={archiveCount}
+        onToggleArchive={() => setShowArchive((v) => !v)}
+        onSignOut={handleSignOut}
       />
 
       <LightboxModal
