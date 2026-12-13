@@ -1,4 +1,3 @@
-import { redirect } from 'next/navigation';
 import { TrayApp } from '@/components/TrayApp';
 import { isEmailAllowed, isSupabaseConfigured } from '@/lib/env';
 import { getStore } from '@/lib/store';
@@ -8,8 +7,6 @@ export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
   const supabaseEnabled = isSupabaseConfigured();
-  let userId = 'local-user';
-  let userEmail: string | null = null;
 
   if (supabaseEnabled) {
     const supabase = await createSupabaseServerClient();
@@ -18,23 +15,35 @@ export default async function HomePage() {
     } = await supabase.auth.getUser();
 
     if (!user || !isEmailAllowed(user.email)) {
-      redirect('/login');
+      return <TrayApp initialItems={[]} mode="guest" userEmail={null} />;
     }
-    userId = user.id;
-    userEmail = user.email ?? null;
+
+    const store = getStore();
+    const [activeItems, archivedItems] = await Promise.all([
+      store.listItems(user.id, { view: 'active' }),
+      store.listItems(user.id, { view: 'archive' }),
+    ]);
+
+    return (
+      <TrayApp
+        initialItems={[...activeItems, ...archivedItems]}
+        mode="supabase"
+        userEmail={user.email ?? null}
+      />
+    );
   }
 
   const store = getStore();
   const [activeItems, archivedItems] = await Promise.all([
-    store.listItems(userId, { view: 'active' }),
-    store.listItems(userId, { view: 'archive' }),
+    store.listItems('local-user', { view: 'active' }),
+    store.listItems('local-user', { view: 'archive' }),
   ]);
 
   return (
     <TrayApp
       initialItems={[...activeItems, ...archivedItems]}
-      mode={supabaseEnabled ? 'supabase' : 'local'}
-      userEmail={userEmail}
+      mode="local"
+      userEmail={null}
     />
   );
 }

@@ -27,7 +27,7 @@ export function SettingsModal({
 }: {
   open: boolean;
   onClose: () => void;
-  mode: 'local' | 'supabase';
+  mode: 'local' | 'supabase' | 'guest';
   userEmail?: string | null;
   showArchive: boolean;
   archiveCount: number;
@@ -159,9 +159,21 @@ export function SettingsModal({
                   <HardDrive className="h-4 w-4 text-emerald-500" />
                 )}
                 <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                  {mode === 'supabase' ? 'Supabase Live Sync' : 'Local Server Mode'}
+                  {mode === 'supabase'
+                    ? 'Supabase Live Sync'
+                    : mode === 'guest'
+                    ? 'Guest Mode (This Browser)'
+                    : 'Local Server Mode'}
                 </span>
               </div>
+              {mode === 'guest' && (
+                <a
+                  href="/login"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#D9532F] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#C24523] dark:bg-[#F06449] dark:text-[#111010]"
+                >
+                  Sign in
+                </a>
+              )}
               {onSignOut && (
                 <button
                   type="button"

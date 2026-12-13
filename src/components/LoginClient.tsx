@@ -151,6 +151,12 @@ export function LoginClient({ supabaseEnabled }: { supabaseEnabled: boolean }) {
               </button>
             </form>
 
+            <Link
+              href="/"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-[#E6E1D6] bg-[#FFFDF9] px-4 py-2 text-xs font-medium text-[#78716C] transition hover:text-[#1C1917] dark:border-[#2B2826] dark:bg-[#191817] dark:text-[#A8A29E] dark:hover:text-[#F5F2EB]"
+            >
+              Continue without signing in
+            </Link>
             {message && (
               <p className="rounded-lg bg-emerald-50 p-2.5 text-xs text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                 {message}

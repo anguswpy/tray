@@ -15,11 +15,13 @@ import type { ShareExpiryOption, TrayItem } from '@/lib/types';
 
 export function ShareModal({
   item,
+  mode = 'local',
   onClose,
   onUpdated,
   onToast,
 }: {
   item: TrayItem | null;
+  mode?: 'local' | 'supabase' | 'guest';
   onClose: () => void;
   onUpdated: (updated: TrayItem) => void;
   onToast: (text: string) => void;
@@ -126,6 +128,24 @@ export function ShareModal({
         </div>
 
         <div className="space-y-4">
+          {mode === 'guest' ? (
+            <div className="space-y-3 rounded-xl border border-[#E6E1D6] bg-[#F7F5F0] p-4 text-sm dark:border-[#2B2826] dark:bg-[#111010]">
+              <p className="font-medium text-[#1C1917] dark:text-[#F5F2EB]">
+                Sign in to create public links
+              </p>
+              <p className="text-xs text-[#78716C] dark:text-[#A8A29E]">
+                In Guest Mode, items are saved locally in this browser. Sign in with Google or
+                Magic Link to generate public share URLs, QR codes, and sync across devices.
+              </p>
+              <a
+                href="/login"
+                className="inline-flex w-full items-center justify-center rounded-xl bg-[#D9532F] px-4 py-2 text-xs font-medium text-white hover:bg-[#C24523] dark:bg-[#F06449] dark:text-[#111010]"
+              >
+                Sign in to share
+              </a>
+            </div>
+          ) : (
+          <>
           {/* Enable Public Link */}
           <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 dark:border-zinc-800 dark:bg-zinc-950">
             <div>
@@ -314,6 +334,8 @@ export function ShareModal({
                 </div>
               )}
             </div>
+          )}
+          </>
           )}
         </div>
       </div>

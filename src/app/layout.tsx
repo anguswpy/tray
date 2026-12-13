@@ -52,9 +52,15 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+          rel="stylesheet"
+        />
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body className="min-h-screen bg-zinc-50 text-zinc-900 antialiased selection:bg-indigo-500/20 selection:text-indigo-900 dark:bg-zinc-950 dark:text-zinc-100 dark:selection:bg-indigo-500/30 dark:selection:text-indigo-100">
+      <body className="tray-canvas min-h-screen bg-[#F7F5F0] text-[#1C1917] antialiased selection:bg-[#D9532F]/20 selection:text-[#1C1917] dark:bg-[#111010] dark:text-[#F5F2EB] dark:selection:bg-[#F06449]/30 dark:selection:text-[#F5F2EB]">
         <PwaRegister />
         {children}
       </body>

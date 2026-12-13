@@ -13,7 +13,16 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { detectTextKind } from '@/lib/detect';
+import {
+  createGuestFileItem,
+  createGuestTextItem,
+  deleteGuestItem,
+  listGuestItems,
+  updateGuestItem,
+} from '@/lib/guest-store';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import type { ItemKind, TrayItem } from '@/lib/types';
 import { Composer } from './Composer';
@@ -29,7 +38,7 @@ export function TrayApp({
   userEmail,
 }: {
   initialItems: TrayItem[];
-  mode: 'local' | 'supabase';
+  mode: 'local' | 'supabase' | 'guest';
   userEmail?: string | null;
 }) {
   const [items, setItems] = useState<TrayItem[]>(initialItems);
@@ -76,8 +85,15 @@ export function TrayApp({
     }
   }, []);
 
-  // Live sync: SSE in Local Mode, Postgres Realtime in Supabase Mode
+  // Live sync: Guest IndexedDB, SSE in Local Mode, Postgres Realtime in Supabase Mode
   useEffect(() => {
+    if (mode === 'guest') {
+      listGuestItems()
+        .then((guestItems) => setItems(guestItems))
+        .catch(() => {});
+      return;
+    }
+
     if (mode === 'local') {
       const es = new EventSource('/api/events');
       es.addEventListener('change', () => {
@@ -105,6 +121,30 @@ export function TrayApp({
 
   const handleCreateText = useCallback(
     async (content: string, tags: string[] = []) => {
+      if (mode === 'guest') {
+        let enrichedMeta = null;
+        const detected = detectTextKind(content);
+        if (detected.kind === 'link' && detected.url) {
+          try {
+            const res = await fetch('/api/link-preview', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: detected.url }),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              enrichedMeta = data.urlMeta ?? null;
+            }
+          } catch {
+            // fallback to base meta
+          }
+        }
+        const item = await createGuestTextItem(content, tags, enrichedMeta);
+        setItems((prev) => [item, ...prev]);
+        pushToast('Saved to Tray');
+        return;
+      }
+
       const res = await fetch('/api/items', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -123,6 +163,20 @@ export function TrayApp({
 
   const handleUploadFiles = useCallback(
     async (files: File[], tags: string[] = []) => {
+      if (mode === 'guest') {
+        const created: TrayItem[] = [];
+        for (const f of files) {
+          created.push(await createGuestFileItem(f, tags));
+        }
+        setItems((prev) => [...created, ...prev]);
+        pushToast(
+          created.length > 1
+            ? `Uploaded ${created.length} files`
+            : `Uploaded ${created[0].fileName || 'file'}`
+        );
+        return;
+      }
+
       const formData = new FormData();
       for (const f of files) {
         formData.append('file', f);
@@ -155,6 +209,19 @@ export function TrayApp({
 
   const handleUpdate = useCallback(
     async (id: string, patch: Partial<TrayItem>) => {
+      if (mode === 'guest') {
+        const updated = await updateGuestItem(id, patch);
+        if (updated) {
+          setItems((prev) => prev.map((i) => (i.id === id ? updated : i)));
+          if (patch.pinned !== undefined) {
+            pushToast(patch.pinned ? 'Pinned to top' : 'Unpinned');
+          } else if (patch.archived !== undefined) {
+            pushToast(patch.archived ? 'Moved to Archive' : 'Restored to Tray');
+          }
+        }
+        return;
+      }
+
       const res = await fetch(`/api/items/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -177,6 +244,13 @@ export function TrayApp({
 
   const handleDelete = useCallback(
     async (id: string) => {
+      if (mode === 'guest') {
+        await deleteGuestItem(id);
+        setItems((prev) => prev.filter((i) => i.id !== id));
+        pushToast('Item deleted');
+        return;
+      }
+
       const res = await fetch(`/api/items/${id}`, { method: 'DELETE' });
       if (!res.ok) {
         pushToast('Failed to delete item', 'error');
@@ -390,9 +464,9 @@ export function TrayApp({
   const hasFilters = onlyPublic || kindFilter !== 'all' || activeTag !== null;
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-zinc-50 dark:bg-zinc-950">
-      {/* Centered Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-zinc-50/85 px-4 py-3 backdrop-blur-md sm:px-6 dark:border-zinc-800 dark:bg-zinc-950/85">
+    <div className="min-h-screen overflow-x-hidden">
+      {/* Centered Studio Header */}
+      <header className="sticky top-0 z-30 border-b border-[#E6E1D6] bg-[#F7F5F0]/85 px-4 py-3 backdrop-blur-md sm:px-6 dark:border-[#2B2826] dark:bg-[#111010]/85">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <button
             type="button"
@@ -403,43 +477,53 @@ export function TrayApp({
               setActiveTag(null);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="flex shrink-0 items-center gap-2 rounded-lg transition hover:opacity-80"
+            className="flex shrink-0 items-center gap-2.5 rounded-lg transition hover:opacity-80"
           >
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950">
+            <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-[#1C1917] text-[#F7F5F0] shadow-xs dark:bg-[#F5F2EB] dark:text-[#111010]">
               <Inbox className="h-4 w-4" />
+              <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#D9532F] ring-2 ring-[#F7F5F0] dark:bg-[#F06449] dark:ring-[#111010]" />
             </div>
-            <span className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            <span className="font-display text-2xl leading-none tracking-tight text-[#1C1917] dark:text-[#F5F2EB]">
               Tray
             </span>
           </button>
 
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
             <input
               ref={searchRef}
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search notes, code, links, files... (/)"
-              className="w-full rounded-xl border border-zinc-200 bg-white py-1.5 pr-8 pl-9 text-base text-zinc-900 placeholder:text-zinc-400 transition focus:border-indigo-500 focus:outline-none sm:text-sm dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+              className="w-full rounded-xl border border-[#E6E1D6] bg-[#FFFDF9] py-1.5 pr-8 pl-9 text-base text-[#1C1917] placeholder:text-[#A8A29E] transition focus:border-[#D9532F]/60 focus:outline-none sm:text-sm dark:border-[#2B2826] dark:bg-[#191817] dark:text-[#F5F2EB] dark:placeholder:text-[#78716C] dark:focus:border-[#F06449]/60"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[#78716C] hover:text-[#1C1917] dark:hover:text-[#F5F2EB]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
 
+          {mode === 'guest' && (
+            <Link
+              href="/login"
+              className="inline-flex h-9 shrink-0 items-center rounded-xl border border-[#E6E1D6] bg-[#FFFDF9] px-3 text-xs font-medium text-[#1C1917] transition hover:border-[#D9532F]/50 hover:text-[#D9532F] sm:h-8 dark:border-[#2B2826] dark:bg-[#191817] dark:text-[#F5F2EB] dark:hover:border-[#F06449]/50 dark:hover:text-[#F06449]"
+            >
+              Sign in
+            </Link>
+          )}
+
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Settings"
             title="Settings"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition active:scale-95 hover:bg-zinc-100 hover:text-zinc-900 sm:h-8 sm:w-8 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E6E1D6] bg-[#FFFDF9] text-[#78716C] transition active:scale-95 hover:bg-[#EFECE6] hover:text-[#1C1917] sm:h-8 sm:w-8 dark:border-[#2B2826] dark:bg-[#191817] dark:text-[#A8A29E] dark:hover:bg-[#252321] dark:hover:text-[#F5F2EB]"
           >
             <Settings className="h-4 w-4" />
           </button>

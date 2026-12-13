@@ -19,13 +19,15 @@ import {
   StickyNote,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatBytes, formatRelativeTime } from '@/lib/detect';
+import { getGuestBlobUrl } from '@/lib/guest-store';
 import { renderMarkdownToHtml } from '@/lib/markdown';
 import type { TrayItem } from '@/lib/types';
 
 export function ItemCard({
   item,
+  mode = 'local',
   onUpdate,
   onDelete,
   onOpenShare,
@@ -34,6 +36,7 @@ export function ItemCard({
   onToast,
 }: {
   item: TrayItem;
+  mode?: 'local' | 'supabase' | 'guest';
   onUpdate: (id: string, patch: Partial<TrayItem>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onOpenShare: (item: TrayItem) => void;
@@ -46,9 +49,29 @@ export function ItemCard({
   const [draftTitle, setDraftTitle] = useState(item.title ?? '');
   const [draftContent, setDraftContent] = useState(item.content ?? '');
   const [draftTags, setDraftTags] = useState(item.tags.join(', '));
+  const [guestUrl, setGuestUrl] = useState<string | null>(null);
 
-  const fileUrl = `/api/files/${item.id}`;
-  const downloadUrl = `/api/files/${item.id}?download=1`;
+  useEffect(() => {
+    if (mode !== 'guest' || !item.filePath) return;
+    let active = true;
+    let createdUrl: string | null = null;
+    getGuestBlobUrl(item.id)
+      .then((url) => {
+        if (active && url) {
+          createdUrl = url;
+          setGuestUrl(url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [mode, item.id, item.filePath]);
+
+  const fileUrl = mode === 'guest' && guestUrl ? guestUrl : `/api/files/${item.id}`;
+  const downloadUrl =
+    mode === 'guest' && guestUrl ? guestUrl : `/api/files/${item.id}?download=1`;
 
   const handleCopy = async () => {
     try {
@@ -166,7 +189,13 @@ export function ItemCard({
   };
 
   return (
-    <article className="animate-tray-card group min-w-0 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xs transition-all duration-150 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700">
+    <article
+      className={`animate-tray-card group min-w-0 overflow-hidden rounded-2xl border bg-[#FFFDF9] p-4 shadow-2xs transition-all duration-150 hover:border-[#D6CFC2] dark:bg-[#191817] dark:hover:border-[#3A3633] ${
+        item.pinned
+          ? 'border-[#E6E1D6] border-l-2 border-l-[#D9532F] dark:border-[#2B2826] dark:border-l-[#F06449]'
+          : 'border-[#E6E1D6] dark:border-[#2B2826]'
+      }`}
+    >
       {/* Header */}
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
