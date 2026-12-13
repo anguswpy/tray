@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { computeExpiryIso, detectFileKind, detectTextKind, normalizeTags } from '@/lib/detect';
 import type {
@@ -13,7 +14,9 @@ import type {
 } from '@/lib/types';
 import type { FilePayload, TrayStore } from './types';
 
-const DATA_DIR = path.join(process.cwd(), '.tray-data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'tray-data')
+  : path.join(process.cwd(), '.tray-data');
 const ITEMS_FILE = path.join(DATA_DIR, 'items.json');
 const FILES_DIR = path.join(DATA_DIR, 'files');
 
