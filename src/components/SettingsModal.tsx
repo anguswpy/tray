@@ -10,6 +10,7 @@ import {
   Palette,
   Settings,
   Sun,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ export function SettingsModal({
   showArchive,
   archiveCount,
   onToggleArchive,
+  onResetAll,
   onSignOut,
 }: {
   open: boolean;
@@ -49,13 +51,19 @@ export function SettingsModal({
   showArchive: boolean;
   archiveCount: number;
   onToggleArchive: () => void;
+  onResetAll: () => Promise<void>;
   onSignOut?: () => void;
 }) {
   const [theme, setTheme] = useState<ThemeChoice>('system');
   const [palette, setPalette] = useState<PaletteChoice>('studio');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setConfirmReset(false);
+      return;
+    }
     const stored = localStorage.getItem('tray-theme');
     if (stored === 'light' || stored === 'dark') {
       setTheme(stored);
@@ -292,6 +300,55 @@ export function SettingsModal({
                   <span>Close</span>
                   <kbd className="rounded border border-[var(--tray-border)] bg-[var(--tray-surface)] px-1.5 py-0.5">Esc</kbd>
                 </div>
+              </div>
+
+              {/* Reset Everything */}
+              <div className="flex items-center justify-between rounded-xl border border-rose-200/70 bg-rose-50/40 px-3.5 py-2.5 dark:border-rose-900/40 dark:bg-rose-950/20">
+                <div className="flex items-center gap-2">
+                  <Trash2 className="h-4 w-4 text-rose-500" />
+                  <div>
+                    <p className="text-xs font-medium text-[var(--tray-ink)]">Reset everything</p>
+                    <p className="text-[11px] text-[var(--tray-muted)]">
+                      Clear all items, files, and preferences
+                    </p>
+                  </div>
+                </div>
+                {confirmReset ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={resetting}
+                      onClick={() => setConfirmReset(false)}
+                      className="rounded-lg px-2 py-1 text-xs text-[var(--tray-muted)] hover:bg-[var(--tray-surface-2)]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resetting}
+                      onClick={async () => {
+                        setResetting(true);
+                        try {
+                          await onResetAll();
+                        } finally {
+                          setResetting(false);
+                          setConfirmReset(false);
+                        }
+                      }}
+                      className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                    >
+                      {resetting ? 'Resetting...' : 'Confirm reset'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="rounded-lg border border-rose-200 bg-[var(--tray-surface)] px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900/50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
             </div>
           </motion.div>

@@ -91,3 +91,22 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
 }
+
+export async function DELETE() {
+  const userId = await getActiveUserId();
+  if (!userId) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const store = getStore();
+  const [active, archived] = await Promise.all([
+    store.listItems(userId, { view: 'active' }),
+    store.listItems(userId, { view: 'archive' }),
+  ]);
+
+  await Promise.all(
+    [...active, ...archived].map((item) => store.deleteItem(userId, item.id))
+  );
+
+  return NextResponse.json({ cleared: true });
+}

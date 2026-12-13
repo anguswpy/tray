@@ -13,11 +13,12 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { detectTextKind } from '@/lib/detect';
 import {
+  clearGuestAll,
   createGuestFileItem,
   createGuestTextItem,
   deleteGuestItem,
@@ -260,8 +261,37 @@ export function TrayApp({
       setItems((prev) => prev.filter((i) => i.id !== id));
       pushToast('Item deleted');
     },
-    [pushToast]
+    [mode, pushToast]
   );
+
+  const handleResetAll = useCallback(async () => {
+    if (mode === 'guest') {
+      await clearGuestAll();
+    } else {
+      const res = await fetch('/api/items', { method: 'DELETE' });
+      if (!res.ok) {
+        pushToast('Failed to reset items', 'error');
+        return;
+      }
+    }
+    setItems([]);
+    setSearch('');
+    setOnlyPublic(false);
+    setKindFilter('all');
+    setActiveTag(null);
+    setShowArchive(false);
+    localStorage.removeItem('tray-theme');
+    localStorage.removeItem('tray-palette');
+    document.documentElement.dataset.theme = 'studio';
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    if (prefersDark) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+    setSettingsOpen(false);
+    pushToast('Everything reset');
+  }, [mode, pushToast]);
 
   // Global clipboard paste (Cmd/Ctrl+V)
   useEffect(() => {
@@ -559,54 +589,56 @@ export function TrayApp({
         {/* Inline Filter Strip: Format Filters (left) + Public Visibility Toggle (right) */}
         <div className="space-y-2">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-              <button
-                type="button"
-                onClick={() => setKindFilter('all')}
-                className={`relative shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.97] sm:py-1 ${
-                  kindFilter === 'all'
-                    ? 'text-[var(--tray-bg)]'
-                    : 'border border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
-                }`}
-              >
-                {kindFilter === 'all' && (
-                  <motion.span
-                    layoutId="tray-format-pill"
-                    transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                    className="absolute inset-0 rounded-full bg-[var(--tray-ink)]"
-                  />
-                )}
-                <span className="relative z-10">All</span>
-              </button>
+            <LayoutGroup id="tray-format-filters">
+              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setKindFilter('all')}
+                  className={`relative shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.97] sm:py-1 ${
+                    kindFilter === 'all'
+                      ? 'border-transparent text-[var(--tray-bg)]'
+                      : 'border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+                  }`}
+                >
+                  {kindFilter === 'all' && (
+                    <motion.span
+                      layoutId="tray-format-pill"
+                      transition={{ type: 'spring', stiffness: 500, damping: 40, mass: 0.7 }}
+                      className="absolute inset-0 rounded-full bg-[var(--tray-ink)]"
+                    />
+                  )}
+                  <span className="relative z-10">All</span>
+                </button>
 
-              {typeFilters.map((f) => {
-                const active = kindFilter === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setKindFilter(active ? 'all' : f.id)}
-                    className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.97] sm:py-1 ${
-                      active
-                        ? 'text-[var(--tray-accent-fg)]'
-                        : 'border border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="tray-format-pill"
-                        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                        className="absolute inset-0 rounded-full bg-[var(--tray-accent)]"
-                      />
-                    )}
-                    <span className="relative z-10 inline-flex items-center gap-1.5">
-                      {f.icon}
-                      {f.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                {typeFilters.map((f) => {
+                  const active = kindFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setKindFilter(active ? 'all' : f.id)}
+                      className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.97] sm:py-1 ${
+                        active
+                          ? 'border-transparent text-[var(--tray-bg)]'
+                          : 'border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="tray-format-pill"
+                          transition={{ type: 'spring', stiffness: 500, damping: 40, mass: 0.7 }}
+                          className="absolute inset-0 rounded-full bg-[var(--tray-ink)]"
+                        />
+                      )}
+                      <span className="relative z-10 inline-flex items-center gap-1.5">
+                        {f.icon}
+                        {f.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </LayoutGroup>
 
             <button
               type="button"
@@ -765,6 +797,7 @@ export function TrayApp({
         showArchive={showArchive}
         archiveCount={archiveCount}
         onToggleArchive={() => setShowArchive((v) => !v)}
+        onResetAll={handleResetAll}
         onSignOut={handleSignOut}
       />
 

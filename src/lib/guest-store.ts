@@ -245,3 +245,15 @@ export async function getGuestBlobUrl(id: string): Promise<string | null> {
     req.onerror = () => reject(req.error);
   });
 }
+
+export async function clearGuestAll(): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([ITEMS_STORE, FILES_STORE], 'readwrite');
+    tx.objectStore(ITEMS_STORE).clear();
+    tx.objectStore(FILES_STORE).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  localStorage.setItem('tray-guest-seeded', '1');
+}
