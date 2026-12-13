@@ -27,6 +27,99 @@
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes tray-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tray-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes tray-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tray-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tray-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-tray-fade {
+  animation: tray-fade-in 160ms ease-out both;
+}
+
+.animate-tray-modal {
+  animation: tray-sheet-up 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (min-width: 640px) {
+  .animate-tray-modal {
+    animation: tray-scale-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+.animate-tray-card {
+  animation: tray-card-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-tray-toast {
+  animation: tray-toast-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-tray-fade,
+  .animate-tray-modal,
+  .animate-tray-card,
+  .animate-tray-toast {
+    animation: none !important;
+  }
+}
+
 /* Subtle custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

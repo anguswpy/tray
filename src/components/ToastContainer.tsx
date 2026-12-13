@@ -22,7 +22,7 @@ export function ToastContainer({
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-zinc-200 bg-white/95 px-3.5 py-2.5 text-sm font-medium text-zinc-900 shadow-lg backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95 dark:text-zinc-100"
+          className="animate-tray-toast pointer-events-auto flex items-center gap-2.5 rounded-xl border border-zinc-200 bg-white/95 px-3.5 py-2.5 text-sm font-medium text-zinc-900 shadow-lg backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95 dark:text-zinc-100"
         >
           {toast.tone === 'error' ? (
             <Info className="h-4 w-4 shrink-0 text-rose-500" />

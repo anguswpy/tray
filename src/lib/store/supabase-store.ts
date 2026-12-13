@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { computeExpiryIso, detectFileKind, detectTextKind, normalizeTags } from '@/lib/detect';
+import { enrichUrlMeta } from '@/lib/link-preview';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import type {
@@ -143,16 +144,25 @@ export const supabaseStore: TrayStore = {
     const supabase = await createSupabaseServerClient();
     const detected = detectTextKind(input.content);
 
+    let urlMeta = detected.urlMeta;
+    let resolvedTitle = input.title?.trim() || detected.title;
+    if (detected.kind === 'link' && detected.url && detected.urlMeta && !input.kind) {
+      urlMeta = await enrichUrlMeta(detected.url, detected.urlMeta);
+      if (!input.title?.trim() && urlMeta.title) {
+        resolvedTitle = urlMeta.title;
+      }
+    }
+
     const { data, error } = await supabase
       .from('tray_items')
       .insert({
         user_id: userId,
         kind: input.kind ?? detected.kind,
-        title: input.title?.trim() || detected.title,
+        title: resolvedTitle,
         content: input.content,
         language: input.language ?? detected.language,
         url: detected.url,
-        url_meta: detected.urlMeta,
+        url_meta: urlMeta,
         tags: normalizeTags([...(input.tags ?? []), ...detected.extractedTags]),
       })
       .select('*')
@@ -212,9 +222,9 @@ export const supabaseStore: TrayStore = {
       patch.content = input.content;
       if (input.content) {
         const detected = detectTextKind(input.content);
-        if (detected.kind === 'link' && detected.url) {
+        if (detected.kind === 'link' && detected.url && detected.urlMeta) {
           patch.url = detected.url;
-          patch.url_meta = detected.urlMeta;
+          patch.url_meta = await enrichUrlMeta(detected.url, detected.urlMeta);
         }
       }
     }

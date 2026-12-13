@@ -9,16 +9,40 @@ function escapeHtml(str: string): string {
 
 function renderInline(text: string): string {
   let out = escapeHtml(text);
+  const tokens: string[] = [];
+  const hold = (html: string) => {
+    const idx = tokens.length;
+    tokens.push(html);
+    return `\u0000TRAY_TOKEN_${idx}\u0000`;
+  };
+
   // Inline code
-  out = out.replace(
-    /`([^`]+)`/g,
-    '<code class="rounded bg-zinc-200/70 px-1.5 py-0.5 text-[0.85em] font-mono text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100">$1</code>'
+  out = out.replace(/`([^`]+)`/g, (_, code) =>
+    hold(
+      `<code class="rounded bg-zinc-200/70 px-1.5 py-0.5 text-[0.85em] font-mono text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100">${code}</code>`
+    )
   );
+
   // Markdown links [label](https://...)
-  out = out.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-indigo-600 underline decoration-indigo-500/40 underline-offset-2 hover:text-indigo-500 dark:text-indigo-400">$1</a>'
+  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (_, label, href) =>
+    hold(
+      `<a href="${href}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 underline decoration-indigo-500/40 underline-offset-2 hover:text-indigo-500 dark:text-indigo-400">${label}</a>`
+    )
   );
+
+  // Auto-linkify bare http(s):// URLs
+  out = out.replace(/https?:\/\/[^\s<]+/g, (rawUrl) => {
+    const trimmed = rawUrl.replace(/[.,;:!?)]+$/, '');
+    const trailing = rawUrl.slice(trimmed.length);
+    return (
+      `<a href="${trimmed}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 underline decoration-indigo-500/40 underline-offset-2 hover:text-indigo-500 dark:text-indigo-400 break-all">${trimmed}</a>` +
+      trailing
+    );
+  });
+
+  // Restore held tokens
+  out = out.replace(/\u0000TRAY_TOKEN_(\d+)\u0000/g, (_, i) => tokens[Number(i)] || '');
+
   // Bold
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold">$1</strong>');
   // Italic

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { computeExpiryIso, detectFileKind, detectTextKind, normalizeTags } from '@/lib/detect';
+import { enrichUrlMeta } from '@/lib/link-preview';
 import type {
   CreateTextItemInput,
   ItemListFilter,
@@ -242,15 +243,24 @@ export const localStore: TrayStore = {
     const detected = detectTextKind(input.content);
     const now = new Date().toISOString();
 
+    let urlMeta = detected.urlMeta;
+    let resolvedTitle = input.title?.trim() || detected.title;
+    if (detected.kind === 'link' && detected.url && detected.urlMeta && !input.kind) {
+      urlMeta = await enrichUrlMeta(detected.url, detected.urlMeta);
+      if (!input.title?.trim() && urlMeta.title) {
+        resolvedTitle = urlMeta.title;
+      }
+    }
+
     const item: TrayItem = {
       id: randomUUID(),
       userId,
       kind: input.kind ?? detected.kind,
-      title: input.title?.trim() || detected.title,
+      title: resolvedTitle,
       content: input.content,
       language: input.language ?? detected.language,
       url: detected.url,
-      urlMeta: detected.urlMeta,
+      urlMeta,
       filePath: null,
       fileName: null,
       fileSize: null,
@@ -327,9 +337,9 @@ export const localStore: TrayStore = {
     let nextUrlMeta = current.urlMeta;
     if (current.kind === 'link' && input.content) {
       const detected = detectTextKind(input.content);
-      if (detected.kind === 'link' && detected.url) {
+      if (detected.kind === 'link' && detected.url && detected.urlMeta) {
         nextUrl = detected.url;
-        nextUrlMeta = detected.urlMeta;
+        nextUrlMeta = await enrichUrlMeta(detected.url, detected.urlMeta);
       }
     }
 

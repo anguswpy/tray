@@ -421,7 +421,7 @@ export function TrayApp({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search notes, code, links, files... (/)"
-              className="w-full rounded-xl border border-zinc-200 bg-white py-1.5 pr-8 pl-9 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+              className="w-full rounded-xl border border-zinc-200 bg-white py-1.5 pr-8 pl-9 text-base text-zinc-900 placeholder:text-zinc-400 transition focus:border-indigo-500 focus:outline-none sm:text-sm dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
             />
             {search && (
               <button
@@ -439,7 +439,7 @@ export function TrayApp({
             onClick={() => setSettingsOpen(true)}
             aria-label="Settings"
             title="Settings"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition active:scale-95 hover:bg-zinc-100 hover:text-zinc-900 sm:h-8 sm:w-8 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           >
             <Settings className="h-4 w-4" />
           </button>
@@ -470,35 +470,55 @@ export function TrayApp({
           </div>
         )}
 
-        {/* Inline Filter Strip */}
+        {/* Inline Filter Strip: Format Filters (left) + Public Visibility Toggle (right) */}
         <div className="space-y-2">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setOnlyPublic(false);
-                setKindFilter('all');
-              }}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${
-                !onlyPublic && kindFilter === 'all'
-                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
-                  : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
-              }`}
-            >
-              All
-            </button>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setKindFilter('all')}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] sm:py-1 ${
+                  kindFilter === 'all'
+                    ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                    : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
+                }`}
+              >
+                All
+              </button>
+
+              {typeFilters.map((f) => {
+                const active = kindFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setKindFilter(active ? 'all' : f.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] sm:py-1 ${
+                      active
+                        ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
+                        : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    {f.icon}
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
 
             <button
               type="button"
+              role="switch"
+              aria-checked={onlyPublic}
               onClick={() => setOnlyPublic((v) => !v)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 self-start rounded-full px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] sm:self-auto sm:py-1 ${
                 onlyPublic
-                  ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-zinc-950'
+                  ? 'bg-emerald-600 text-white shadow-xs dark:bg-emerald-500 dark:text-zinc-950'
                   : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
               }`}
             >
               <Globe className="h-3.5 w-3.5" />
-              Public
+              Public only
               {publicCount > 0 && (
                 <span
                   className={`rounded-full px-1.5 text-[10px] ${
@@ -511,25 +531,6 @@ export function TrayApp({
                 </span>
               )}
             </button>
-
-            {typeFilters.map((f) => {
-              const active = kindFilter === f.id;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setKindFilter(active ? 'all' : f.id)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
-                    active
-                      ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                      : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
-                  }`}
-                >
-                  {f.icon}
-                  {f.label}
-                </button>
-              );
-            })}
           </div>
 
           {allTags.length > 0 && (

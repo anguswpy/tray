@@ -166,7 +166,7 @@ export function ItemCard({
   };
 
   return (
-    <article className="group min-w-0 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xs transition hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700">
+    <article className="animate-tray-card group min-w-0 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xs transition-all duration-150 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700">
       {/* Header */}
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -364,17 +364,49 @@ export function ItemCard({
               href={item.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 transition hover:border-indigo-300 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-indigo-800"
+              className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 transition hover:border-indigo-300 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-indigo-800"
             >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                  {item.title || item.urlMeta?.hostname || item.url}
-                </p>
-                <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-                  {item.url}
-                </p>
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                {item.urlMeta?.favicon ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={item.urlMeta.favicon}
+                    alt=""
+                    className="mt-0.5 h-5 w-5 shrink-0 rounded-sm"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
+                ) : (
+                  <Globe className="mt-0.5 h-5 w-5 shrink-0 text-indigo-500" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                    {item.urlMeta?.title || item.title || item.urlMeta?.hostname || item.url}
+                  </p>
+                  {item.urlMeta?.description && (
+                    <p className="mt-0.5 line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">
+                      {item.urlMeta.description}
+                    </p>
+                  )}
+                  <p className="mt-1 truncate text-[11px] text-zinc-400 dark:text-zinc-500">
+                    {item.urlMeta?.hostname || item.url}
+                  </p>
+                </div>
               </div>
-              <ExternalLink className="h-4 w-4 shrink-0 text-zinc-400" />
+              {item.urlMeta?.image ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={item.urlMeta.image}
+                  alt=""
+                  className="hidden h-16 w-24 shrink-0 rounded-lg border border-zinc-200 object-cover sm:block dark:border-zinc-800"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = 'none';
+                  }}
+                />
+              ) : (
+                <ExternalLink className="h-4 w-4 shrink-0 text-zinc-400" />
+              )}
             </a>
           )}
 

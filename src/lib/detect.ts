@@ -12,23 +12,50 @@ export interface DetectedTextResult {
 export function detectTextKind(raw: string): DetectedTextResult {
   const trimmed = raw.trim();
 
-  // 1. Single-line URL
-  if (/^https?:\/\/\S+$/i.test(trimmed)) {
+  // 1. Single-line URL (full http(s):// or bare domain like github.com/user/repo)
+  const CODE_OR_FILE_EXT = new Set([
+    'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'rb', 'go', 'rs',
+    'json', 'yaml', 'yml', 'toml', 'css', 'scss', 'html', 'md', 'txt',
+    'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'pdf', 'zip', 'env', 'sql', 'sh',
+  ]);
+  const isFullUrl = /^https?:\/\/\S+$/i.test(trimmed);
+  const bareMatch = !isFullUrl
+    ? trimmed.match(
+        /^(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:\/[^\s]*)?$/
+      )
+    : null;
+  let isBareUrl = false;
+  if (bareMatch) {
+    const hostPart = trimmed.split('/')[0].split('?')[0].split('#')[0];
+    const tld = hostPart.split('.').pop()?.toLowerCase() || '';
+    if (
+      /^[a-z]{2,24}$/.test(tld) &&
+      !CODE_OR_FILE_EXT.has(tld) &&
+      !trimmed.includes('..')
+    ) {
+      isBareUrl = true;
+    }
+  }
+
+  if (isFullUrl || isBareUrl) {
     try {
-      const parsed = new URL(trimmed);
+      const normalized = isFullUrl ? trimmed : `https://${trimmed}`;
+      const parsed = new URL(normalized);
+      const cleanHostname = parsed.hostname.replace(/^www\./, '');
       const cleanPath =
         parsed.pathname && parsed.pathname !== '/'
           ? parsed.pathname.replace(/\/+$/, '')
           : '';
       return {
         kind: 'link',
-        title: `${parsed.hostname}${cleanPath}`,
+        title: `${cleanHostname}${cleanPath}`,
         language: null,
         url: parsed.toString(),
         urlMeta: {
-          hostname: parsed.hostname.replace(/^www\./, ''),
+          hostname: cleanHostname,
           pathname: parsed.pathname || '/',
           protocol: parsed.protocol.replace(':', ''),
+          favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanHostname)}&sz=64`,
         },
         extractedTags: [],
       };

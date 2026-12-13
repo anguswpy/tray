@@ -1,7 +1,7 @@
 'use client';
 
 import { ClipboardPaste, Paperclip, Send, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { detectTextKind } from '@/lib/detect';
 
 export function Composer({
@@ -20,6 +20,16 @@ export function Composer({
   const [tags, setTags] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const localTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = inputRef ?? localTextareaRef;
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 68), 360);
+    el.style.height = `${nextHeight}px`;
+  }, [content, textareaRef]);
 
   const detected = useMemo(() => {
     if (!content.trim()) return null;
@@ -87,8 +97,8 @@ export function Composer({
   return (
     <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-xs transition focus-within:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:focus-within:border-zinc-700">
       <textarea
-        ref={inputRef}
-        rows={3}
+        ref={textareaRef}
+        rows={2}
         value={content}
         onChange={(e) => setContent(e.target.value)}
         onKeyDown={(e) => {
@@ -98,7 +108,7 @@ export function Composer({
           }
         }}
         placeholder="Drop anything, paste a screenshot (⌘V), or type a note..."
-        className="w-full resize-none bg-transparent text-sm leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
+        className="min-h-[68px] max-h-[360px] w-full resize-none overflow-y-auto bg-transparent text-base leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none sm:text-sm dark:text-zinc-100 dark:placeholder:text-zinc-500"
       />
 
       {/* Tag chips + input */}
@@ -129,7 +139,7 @@ export function Composer({
             }
           }}
           placeholder="+ add tag"
-          className="w-24 bg-transparent text-xs text-zinc-600 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-300 dark:placeholder:text-zinc-500"
+          className="w-28 bg-transparent text-base text-zinc-600 placeholder:text-zinc-400 focus:outline-none sm:w-24 sm:text-xs dark:text-zinc-300 dark:placeholder:text-zinc-500"
         />
       </div>
 
@@ -169,9 +179,11 @@ export function Composer({
             Paste
           </button>
           {detected && (
-            <span className="ml-1 rounded-md bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300">
+            <span className="ml-1 rounded-md bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-600 transition-opacity dark:bg-indigo-500/20 dark:text-indigo-300">
               {detected.kind === 'code' && detected.language
                 ? `Code · ${detected.language}`
+                : detected.kind === 'link' && detected.urlMeta?.hostname
+                ? `Link · ${detected.urlMeta.hostname}`
                 : detected.kind.charAt(0).toUpperCase() + detected.kind.slice(1)}
             </span>
           )}
@@ -181,7 +193,7 @@ export function Composer({
           type="button"
           onClick={handleSubmit}
           disabled={!content.trim() || submitting}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white transition active:scale-[0.97] hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
         >
           <Send className="h-3.5 w-3.5" />
           Drop to Tray

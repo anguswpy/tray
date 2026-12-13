@@ -15,6 +15,10 @@ export interface UrlMeta {
   hostname: string;
   pathname: string;
   protocol: string;
+  title?: string;
+  description?: string;
+  image?: string;
+  favicon?: string;
 }
 
 export interface TrayItem {
