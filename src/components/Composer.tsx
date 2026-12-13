@@ -1,0 +1,192 @@
+'use client';
+
+import { ClipboardPaste, Paperclip, Send, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { detectTextKind } from '@/lib/detect';
+
+export function Composer({
+  inputRef,
+  onCreateText,
+  onUploadFiles,
+  onToast,
+}: {
+  inputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  onCreateText: (content: string, tags: string[]) => Promise<void>;
+  onUploadFiles: (files: File[], tags: string[]) => Promise<void>;
+  onToast: (text: string) => void;
+}) {
+  const [content, setContent] = useState('');
+  const [tagInput, setTagInput] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const detected = useMemo(() => {
+    if (!content.trim()) return null;
+    return detectTextKind(content);
+  }, [content]);
+
+  const addTag = (raw: string) => {
+    const clean = raw.trim().replace(/^#/, '').toLowerCase();
+    if (clean && !tags.includes(clean)) {
+      setTags((prev) => [...prev, clean]);
+    }
+    setTagInput('');
+  };
+
+  const collectPendingTags = () => {
+    const clean = tagInput.trim().replace(/^#/, '').toLowerCase();
+    if (clean && !tags.includes(clean)) {
+      return [...tags, clean];
+    }
+    return tags;
+  };
+
+  const handleSubmit = async () => {
+    if (!content.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      const finalTags = collectPendingTags();
+      await onCreateText(content, finalTags);
+      setContent('');
+      setTags([]);
+      setTagInput('');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleClipboardButton = async () => {
+    try {
+      if (navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imageType = item.types.find((t) => t.startsWith('image/'));
+          if (imageType) {
+            const blob = await item.getType(imageType);
+            const ext = imageType.split('/')[1] || 'png';
+            const file = new File([blob], `clipboard-${Date.now()}.${ext}`, {
+              type: imageType,
+            });
+            await onUploadFiles([file], tags);
+            return;
+          }
+        }
+      }
+      const text = await navigator.clipboard.readText();
+      if (text.trim()) {
+        await onCreateText(text, tags);
+      } else {
+        onToast('Clipboard is empty');
+      }
+    } catch {
+      onToast('Press Cmd/Ctrl+V anywhere to paste');
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-xs transition focus-within:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:focus-within:border-zinc-700">
+      <textarea
+        ref={inputRef}
+        rows={3}
+        value={content}
+        onChange={(e) => setContent(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            handleSubmit();
+          }
+        }}
+        placeholder="Drop anything, paste a screenshot (⌘V), or type a note..."
+        className="w-full resize-none bg-transparent text-sm leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
+      />
+
+      {/* Tag chips + input */}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {tags.map((tag) => (
+          <span
+            key={tag}
+            className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+          >
+            #{tag}
+            <button
+              type="button"
+              onClick={() => setTags((prev) => prev.filter((t) => t !== tag))}
+              className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+        ))}
+        <input
+          type="text"
+          value={tagInput}
+          onChange={(e) => setTagInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ',') {
+              e.preventDefault();
+              addTag(tagInput);
+            }
+          }}
+          placeholder="+ add tag"
+          className="w-24 bg-transparent text-xs text-zinc-600 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-300 dark:placeholder:text-zinc-500"
+        />
+      </div>
+
+      {/* Bottom Toolbar */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2.5 dark:border-zinc-800/80">
+        <div className="flex items-center gap-1.5">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files || []);
+              if (files.length > 0) {
+                const finalTags = collectPendingTags();
+                onUploadFiles(files, finalTags);
+                setTags([]);
+                setTagInput('');
+                e.target.value = '';
+              }
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <Paperclip className="h-3.5 w-3.5" />
+            Upload file
+          </button>
+          <button
+            type="button"
+            onClick={handleClipboardButton}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <ClipboardPaste className="h-3.5 w-3.5" />
+            Paste
+          </button>
+          {detected && (
+            <span className="ml-1 rounded-md bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300">
+              {detected.kind === 'code' && detected.language
+                ? `Code · ${detected.language}`
+                : detected.kind.charAt(0).toUpperCase() + detected.kind.slice(1)}
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleSubmit}
+          disabled={!content.trim() || submitting}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+        >
+          <Send className="h-3.5 w-3.5" />
+          Drop to Tray
+        </button>
+      </div>
+    </div>
+  );
+}

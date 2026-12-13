@@ -1,0 +1,580 @@
+'use client';
+
+import { Inbox, Search, UploadCloud, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import type { ItemKind, TrayItem, ViewMode } from '@/lib/types';
+import { Composer } from './Composer';
+import { ItemCard } from './ItemCard';
+import { LightboxModal } from './LightboxModal';
+import { MobileNav } from './MobileNav';
+import { SetupModal } from './SetupModal';
+import { ShareModal } from './ShareModal';
+import { Sidebar } from './Sidebar';
+import { ThemeToggle } from './ThemeToggle';
+import { ToastContainer, type ToastMessage } from './ToastContainer';
+
+export function TrayApp({
+  initialItems,
+  mode,
+  userEmail,
+}: {
+  initialItems: TrayItem[];
+  mode: 'local' | 'supabase';
+  userEmail?: string | null;
+}) {
+  const [items, setItems] = useState<TrayItem[]>(initialItems);
+  const [view, setView] = useState<ViewMode>('active');
+  const [search, setSearch] = useState('');
+  const [kindFilter, setKindFilter] = useState<ItemKind | 'all'>('all');
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [shareItem, setShareItem] = useState<TrayItem | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<{
+    src: string;
+    title: string | null;
+    downloadHref: string;
+  } | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const dragCounter = useRef(0);
+
+  const pushToast = useCallback(
+    (text: string, tone: ToastMessage['tone'] = 'success') => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev, { id, text, tone }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 2800);
+    },
+    []
+  );
+
+  const refreshItems = useCallback(async () => {
+    try {
+      const res = await fetch('/api/items?view=active', { cache: 'no-store' });
+      const resArch = await fetch('/api/items?view=archive', { cache: 'no-store' });
+      if (!res.ok || !resArch.ok) return;
+      const activeData = await res.json();
+      const archData = await resArch.json();
+      setItems([...(activeData.items || []), ...(archData.items || [])]);
+    } catch {
+      // ignore transient network errors
+    }
+  }, []);
+
+  // Live sync: SSE in Local Mode, Postgres Realtime in Supabase Mode
+  useEffect(() => {
+    if (mode === 'local') {
+      const es = new EventSource('/api/events');
+      es.addEventListener('change', () => {
+        refreshItems();
+      });
+      return () => es.close();
+    }
+
+    const supabase = createSupabaseBrowserClient();
+    const channel = supabase
+      .channel('tray_items_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tray_items' },
+        () => {
+          refreshItems();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [mode, refreshItems]);
+
+  const handleCreateText = useCallback(
+    async (content: string, tags: string[] = []) => {
+      const res = await fetch('/api/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, tags }),
+      });
+      if (!res.ok) {
+        pushToast('Failed to save item', 'error');
+        return;
+      }
+      const data = await res.json();
+      setItems((prev) => [data.item, ...prev.filter((i) => i.id !== data.item.id)]);
+      pushToast('Saved to Tray');
+    },
+    [pushToast]
+  );
+
+  const handleUploadFiles = useCallback(
+    async (files: File[], tags: string[] = []) => {
+      const formData = new FormData();
+      for (const f of files) {
+        formData.append('file', f);
+      }
+      if (tags.length > 0) {
+        formData.append('tags', tags.join(','));
+      }
+      const res = await fetch('/api/items', {
+        method: 'POST',
+        body: formData,
+      });
+      if (!res.ok) {
+        pushToast('File upload failed', 'error');
+        return;
+      }
+      const data = await res.json();
+      const created: TrayItem[] = data.items || [data.item];
+      setItems((prev) => {
+        const ids = new Set(created.map((c) => c.id));
+        return [...created, ...prev.filter((i) => !ids.has(i.id))];
+      });
+      pushToast(
+        created.length > 1
+          ? `Uploaded ${created.length} files`
+          : `Uploaded ${created[0].fileName || 'file'}`
+      );
+    },
+    [pushToast]
+  );
+
+  const handleUpdate = useCallback(
+    async (id: string, patch: Partial<TrayItem>) => {
+      const res = await fetch(`/api/items/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        pushToast('Failed to update item', 'error');
+        return;
+      }
+      const data = await res.json();
+      setItems((prev) => prev.map((i) => (i.id === id ? data.item : i)));
+      if (patch.pinned !== undefined) {
+        pushToast(patch.pinned ? 'Pinned to top' : 'Unpinned');
+      } else if (patch.archived !== undefined) {
+        pushToast(patch.archived ? 'Moved to Archive' : 'Restored to Tray');
+      }
+    },
+    [pushToast]
+  );
+
+  const handleDelete = useCallback(
+    async (id: string) => {
+      const res = await fetch(`/api/items/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        pushToast('Failed to delete item', 'error');
+        return;
+      }
+      setItems((prev) => prev.filter((i) => i.id !== id));
+      pushToast('Item deleted');
+    },
+    [pushToast]
+  );
+
+  // Global clipboard paste (Cmd/Ctrl+V)
+  useEffect(() => {
+    const onPaste = async (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      const dt = e.clipboardData;
+      if (!dt) return;
+
+      const files: File[] = [];
+      for (const item of Array.from(dt.items || [])) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+
+      // Always intercept pasted images/files even when focused in composer
+      if (files.length > 0) {
+        e.preventDefault();
+        await handleUploadFiles(files);
+        return;
+      }
+
+      // If focused in an input/textarea, let normal text paste happen
+      if (isEditable) return;
+
+      const text = dt.getData('text/plain');
+      if (text && text.trim()) {
+        e.preventDefault();
+        await handleCreateText(text);
+      }
+    };
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handleCreateText, handleUploadFiles]);
+
+  // Global drag-and-drop
+  useEffect(() => {
+    const onDragEnter = (e: DragEvent) => {
+      e.preventDefault();
+      dragCounter.current += 1;
+      setDragging(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    const onDragLeave = (e: DragEvent) => {
+      e.preventDefault();
+      dragCounter.current -= 1;
+      if (dragCounter.current <= 0) {
+        dragCounter.current = 0;
+        setDragging(false);
+      }
+    };
+    const onDrop = async (e: DragEvent) => {
+      e.preventDefault();
+      dragCounter.current = 0;
+      setDragging(false);
+      const files = Array.from(e.dataTransfer?.files || []);
+      if (files.length > 0) {
+        await handleUploadFiles(files);
+        return;
+      }
+      const text = e.dataTransfer?.getData('text/plain');
+      if (text && text.trim()) {
+        await handleCreateText(text);
+      }
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [handleCreateText, handleUploadFiles]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        setShareItem(null);
+        setSetupOpen(false);
+        setLightbox(null);
+        if (isEditable) (target as HTMLElement).blur();
+        return;
+      }
+
+      if (isEditable) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setView('active');
+        composerRef.current?.focus();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const counts = useMemo(
+    () => ({
+      active: items.filter((i) => !i.archived).length,
+      shared: items.filter((i) => !i.archived && i.shareEnabled).length,
+      archive: items.filter((i) => i.archived).length,
+    }),
+    [items]
+  );
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of items) {
+      if (!item.archived) {
+        for (const t of item.tags) set.add(t);
+      }
+    }
+    return Array.from(set).sort();
+  }, [items]);
+
+  const visibleItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items
+      .filter((item) => {
+        if (view === 'archive') {
+          if (!item.archived) return false;
+        } else if (view === 'shared') {
+          if (item.archived || !item.shareEnabled) return false;
+        } else {
+          if (item.archived) return false;
+        }
+
+        if (kindFilter !== 'all') {
+          if (kindFilter === 'markdown') {
+            if (item.kind !== 'markdown' && item.kind !== 'text') return false;
+          } else if (kindFilter === 'file') {
+            if (item.kind !== 'file' && item.kind !== 'pdf') return false;
+          } else if (item.kind !== kindFilter) {
+            return false;
+          }
+        }
+
+        if (activeTag && !item.tags.includes(activeTag)) return false;
+
+        if (q) {
+          const hay = [
+            item.title ?? '',
+            item.content ?? '',
+            item.fileName ?? '',
+            item.url ?? '',
+            ...item.tags,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+  }, [items, view, kindFilter, activeTag, search]);
+
+  const handleSignOut =
+    mode === 'supabase'
+      ? async () => {
+          const supabase = createSupabaseBrowserClient();
+          await supabase.auth.signOut();
+          window.location.href = '/login';
+        }
+      : undefined;
+
+  return (
+    <div className="flex min-h-screen bg-zinc-50 dark:bg-zinc-950">
+      <Sidebar
+        view={view}
+        onViewChange={setView}
+        kindFilter={kindFilter}
+        onKindFilterChange={setKindFilter}
+        activeTag={activeTag}
+        onTagChange={setActiveTag}
+        allTags={allTags}
+        counts={counts}
+        mode={mode}
+        onOpenSetup={() => setSetupOpen(true)}
+        onSignOut={handleSignOut}
+      />
+
+      <main className="min-w-0 flex-1 overflow-x-hidden pb-24 lg:pb-10">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 border-b border-zinc-200 bg-zinc-50/85 px-4 py-3 backdrop-blur-md sm:px-6 dark:border-zinc-800 dark:bg-zinc-950/85">
+          <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
+            <div className="flex items-center gap-2 lg:hidden">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-950 text-white dark:bg-zinc-100 dark:text-zinc-950">
+                <Inbox className="h-3.5 w-3.5" />
+              </div>
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                Tray
+              </span>
+            </div>
+
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+              <input
+                ref={searchRef}
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search notes, code, links, files... (/)"
+                className="w-full rounded-xl border border-zinc-200 bg-white py-1.5 pr-8 pl-9 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <ThemeToggle />
+          </div>
+        </header>
+
+        <div className="mx-auto max-w-4xl space-y-5 px-4 pt-5 sm:px-6">
+          {view === 'active' && (
+            <Composer
+              inputRef={composerRef}
+              onCreateText={handleCreateText}
+              onUploadFiles={handleUploadFiles}
+              onToast={(t) => pushToast(t, 'info')}
+            />
+          )}
+
+          {view === 'archive' && (
+            <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+              <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                Viewing Archive
+              </span>
+              <button
+                type="button"
+                onClick={() => setView('active')}
+                className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                Back to Tray
+              </button>
+            </div>
+          )}
+
+          {/* Active Filters */}
+          {(activeTag || kindFilter !== 'all') && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+              <span>Filtering by:</span>
+              {kindFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setKindFilter('all')}
+                  className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2.5 py-0.5 font-medium text-indigo-600 dark:text-indigo-300"
+                >
+                  {kindFilter} <X className="h-3 w-3" />
+                </button>
+              )}
+              {activeTag && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTag(null)}
+                  className="inline-flex items-center gap-1 rounded-full bg-zinc-200 px-2.5 py-0.5 font-medium text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200"
+                >
+                  #{activeTag} <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Items Feed */}
+          {visibleItems.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-zinc-200 bg-white/50 p-10 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
+              <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                {search || activeTag || kindFilter !== 'all'
+                  ? 'No matching items'
+                  : view === 'shared'
+                  ? 'No shared links yet'
+                  : view === 'archive'
+                  ? 'Archive is empty'
+                  : 'Your Tray is empty'}
+              </p>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {view === 'active'
+                  ? 'Paste a screenshot (⌘V), drop a file, or type a quick note above.'
+                  : 'Items you share or archive will appear here.'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {visibleItems.map((item) => (
+                <ItemCard
+                  key={item.id}
+                  item={item}
+                  onUpdate={handleUpdate}
+                  onDelete={handleDelete}
+                  onOpenShare={setShareItem}
+                  onOpenLightbox={(src, title, downloadHref) =>
+                    setLightbox({ src, title, downloadHref })
+                  }
+                  onTagClick={(tag) => setActiveTag(tag)}
+                  onToast={(t) => pushToast(t)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </main>
+
+      <MobileNav
+        view={view}
+        onViewChange={setView}
+        onScrollToComposer={() => {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          setTimeout(() => composerRef.current?.focus(), 150);
+        }}
+        sharedCount={counts.shared}
+        archiveCount={counts.archive}
+        kindFilter={kindFilter}
+        onKindFilterChange={setKindFilter}
+        activeTag={activeTag}
+        onTagChange={setActiveTag}
+        allTags={allTags}
+        mode={mode}
+        onOpenSetup={() => setSetupOpen(true)}
+      />
+
+      {/* Global Drag & Drop Overlay */}
+      {dragging && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-6 backdrop-blur-xs">
+          <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-indigo-400 bg-white/95 px-10 py-12 text-center shadow-2xl dark:bg-zinc-900/95">
+            <UploadCloud className="h-10 w-10 text-indigo-500" />
+            <p className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+              Drop files or text into Tray
+            </p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Images, PDFs, snippets, and links are auto-detected
+            </p>
+          </div>
+        </div>
+      )}
+
+      <ShareModal
+        item={shareItem}
+        onClose={() => setShareItem(null)}
+        onUpdated={(updated) => {
+          setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+          setShareItem(updated);
+        }}
+        onToast={(t) => pushToast(t)}
+      />
+
+      <SetupModal
+        open={setupOpen}
+        mode={mode}
+        userEmail={userEmail}
+        onClose={() => setSetupOpen(false)}
+      />
+
+      <LightboxModal
+        src={lightbox?.src ?? null}
+        title={lightbox?.title}
+        downloadHref={lightbox?.downloadHref}
+        onClose={() => setLightbox(null)}
+      />
+
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+    </div>
+  );
+}
