@@ -9,10 +9,158 @@
     --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
   }
 
+  :root,
+  [data-theme="studio"] {
+    --tray-bg: #F7F5F0;
+    --tray-surface: #FFFDF9;
+    --tray-surface-2: #EFECE6;
+    --tray-border: #E6E1D6;
+    --tray-border-hover: #D6CFC2;
+    --tray-ink: #1C1917;
+    --tray-muted: #78716C;
+    --tray-accent: #D9532F;
+    --tray-accent-hover: #C24523;
+    --tray-accent-fg: #FFFFFF;
+    --tray-dot: rgba(28, 25, 23, 0.06);
+  }
+
+  .dark,
+  .dark[data-theme="studio"] {
+    --tray-bg: #111010;
+    --tray-surface: #191817;
+    --tray-surface-2: #252321;
+    --tray-border: #2B2826;
+    --tray-border-hover: #3A3633;
+    --tray-ink: #F5F2EB;
+    --tray-muted: #A8A29E;
+    --tray-accent: #F06449;
+    --tray-accent-hover: #E0553A;
+    --tray-accent-fg: #111010;
+    --tray-dot: rgba(245, 242, 235, 0.045);
+  }
+
+  [data-theme="nordic"] {
+    --tray-bg: #F3F6FA;
+    --tray-surface: #FFFFFF;
+    --tray-surface-2: #E8EEF5;
+    --tray-border: #DCE4EE;
+    --tray-border-hover: #C4D1E0;
+    --tray-ink: #0F172A;
+    --tray-muted: #64748B;
+    --tray-accent: #2563EB;
+    --tray-accent-hover: #1D4ED8;
+    --tray-accent-fg: #FFFFFF;
+    --tray-dot: rgba(15, 23, 42, 0.055);
+  }
+
+  .dark[data-theme="nordic"] {
+    --tray-bg: #0B111E;
+    --tray-surface: #121A2B;
+    --tray-surface-2: #1B263B;
+    --tray-border: #22304A;
+    --tray-border-hover: #314366;
+    --tray-ink: #F1F5F9;
+    --tray-muted: #94A3B8;
+    --tray-accent: #60A5FA;
+    --tray-accent-hover: #3B82F6;
+    --tray-accent-fg: #0B111E;
+    --tray-dot: rgba(241, 245, 249, 0.045);
+  }
+
+  [data-theme="matcha"] {
+    --tray-bg: #F3F6F2;
+    --tray-surface: #FCFDFB;
+    --tray-surface-2: #E6ECE4;
+    --tray-border: #D9E2D6;
+    --tray-border-hover: #C1CEBD;
+    --tray-ink: #162219;
+    --tray-muted: #5C6B5E;
+    --tray-accent: #2F7D4F;
+    --tray-accent-hover: #256640;
+    --tray-accent-fg: #FFFFFF;
+    --tray-dot: rgba(22, 34, 25, 0.055);
+  }
+
+  .dark[data-theme="matcha"] {
+    --tray-bg: #0D1410;
+    --tray-surface: #141E18;
+    --tray-surface-2: #1D2B22;
+    --tray-border: #24352A;
+    --tray-border-hover: #334A3B;
+    --tray-ink: #ECF3EE;
+    --tray-muted: #95A899;
+    --tray-accent: #4ADE80;
+    --tray-accent-hover: #22C55E;
+    --tray-accent-fg: #0D1410;
+    --tray-dot: rgba(236, 243, 238, 0.045);
+  }
+
+  [data-theme="mono"] {
+    --tray-bg: #FAFAFA;
+    --tray-surface: #FFFFFF;
+    --tray-surface-2: #F0F0F0;
+    --tray-border: #E5E5E5;
+    --tray-border-hover: #CCCCCC;
+    --tray-ink: #0A0A0A;
+    --tray-muted: #737373;
+    --tray-accent: #171717;
+    --tray-accent-hover: #000000;
+    --tray-accent-fg: #FFFFFF;
+    --tray-dot: rgba(10, 10, 10, 0.055);
+  }
+
+  .dark[data-theme="mono"] {
+    --tray-bg: #090909;
+    --tray-surface: #121212;
+    --tray-surface-2: #1E1E1E;
+    --tray-border: #262626;
+    --tray-border-hover: #3A3A3A;
+    --tray-ink: #FAFAFA;
+    --tray-muted: #A3A3A3;
+    --tray-accent: #FAFAFA;
+    --tray-accent-hover: #E5E5E5;
+    --tray-accent-fg: #090909;
+    --tray-dot: rgba(250, 250, 250, 0.045);
+  }
+
+  [data-theme="rose"] {
+    --tray-bg: #FAF4F4;
+    --tray-surface: #FFFCFC;
+    --tray-surface-2: #F3E8E9;
+    --tray-border: #EADADA;
+    --tray-border-hover: #D8C0C2;
+    --tray-ink: #27171A;
+    --tray-muted: #7C6468;
+    --tray-accent: #C84B61;
+    --tray-accent-hover: #B03A4F;
+    --tray-accent-fg: #FFFFFF;
+    --tray-dot: rgba(39, 23, 26, 0.055);
+  }
+
+  .dark[data-theme="rose"] {
+    --tray-bg: #140E10;
+    --tray-surface: #1D1518;
+    --tray-surface-2: #2A1E22;
+    --tray-border: #332429;
+    --tray-border-hover: #473239;
+    --tray-ink: #F8EFF1;
+    --tray-muted: #B49DA2;
+    --tray-accent: #FB7185;
+    --tray-accent-hover: #F43F5E;
+    --tray-accent-fg: #140E10;
+    --tray-dot: rgba(248, 239, 241, 0.045);
+  }
+
   html {
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--tray-bg);
+    color: var(--tray-ink);
+    transition: background-color 180ms ease-out, border-color 180ms ease-out, color 180ms ease-out;
   }
 
   code,
@@ -27,12 +175,7 @@
 }
 
 .tray-canvas {
-  background-image: radial-gradient(rgba(28, 25, 23, 0.06) 1px, transparent 1px);
-  background-size: 20px 20px;
-}
-
-.dark .tray-canvas {
-  background-image: radial-gradient(rgba(245, 242, 235, 0.045) 1px, transparent 1px);
+  background-image: radial-gradient(var(--tray-dot) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 

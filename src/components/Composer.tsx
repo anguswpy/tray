@@ -95,7 +95,7 @@ export function Composer({
   };
 
   return (
-    <div className="rounded-2xl border border-[#E6E1D6] bg-[#FFFDF9] p-4 shadow-xs transition focus-within:border-[#D9532F]/60 dark:border-[#2B2826] dark:bg-[#191817] dark:focus-within:border-[#F06449]/60">
+    <div className="rounded-2xl border border-[var(--tray-border)] bg-[var(--tray-surface)] p-4 shadow-xs transition focus-within:border-[var(--tray-accent)]">
       <textarea
         ref={textareaRef}
         rows={2}
@@ -193,7 +193,7 @@ export function Composer({
           type="button"
           onClick={handleSubmit}
           disabled={!content.trim() || submitting}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[#D9532F] px-4 py-1.5 text-xs font-medium text-white shadow-xs transition active:scale-[0.97] hover:bg-[#C24523] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 dark:bg-[#F06449] dark:text-[#111010] dark:hover:bg-[#E0553A]"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--tray-accent)] px-4 py-1.5 text-xs font-medium text-[var(--tray-accent-fg)] shadow-xs transition active:scale-[0.97] hover:bg-[var(--tray-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0"
         >
           <Send className="h-3.5 w-3.5" />
           Drop to Tray

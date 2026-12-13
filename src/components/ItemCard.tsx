@@ -190,10 +190,10 @@ export function ItemCard({
 
   return (
     <article
-      className={`animate-tray-card group min-w-0 overflow-hidden rounded-2xl border bg-[#FFFDF9] p-4 shadow-2xs transition-all duration-150 hover:border-[#D6CFC2] dark:bg-[#191817] dark:hover:border-[#3A3633] ${
+      className={`group min-w-0 overflow-hidden rounded-2xl border bg-[var(--tray-surface)] p-4 shadow-2xs transition-colors duration-150 hover:border-[var(--tray-border-hover)] ${
         item.pinned
-          ? 'border-[#E6E1D6] border-l-2 border-l-[#D9532F] dark:border-[#2B2826] dark:border-l-[#F06449]'
-          : 'border-[#E6E1D6] dark:border-[#2B2826]'
+          ? 'border-[var(--tray-border)] border-l-2 border-l-[var(--tray-accent)]'
+          : 'border-[var(--tray-border)]'
       }`}
     >
       {/* Header */}

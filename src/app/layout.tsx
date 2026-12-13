@@ -34,6 +34,8 @@ const themeScript = `
 (function() {
   try {
     var stored = localStorage.getItem('tray-theme');
+    var palette = localStorage.getItem('tray-palette') || 'studio';
+    document.documentElement.dataset.theme = palette;
     var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     if (stored === 'dark' || (!stored && prefersDark)) {
       document.documentElement.classList.add('dark');
@@ -60,7 +62,7 @@ export default function RootLayout({
         />
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body className="tray-canvas min-h-screen bg-[#F7F5F0] text-[#1C1917] antialiased selection:bg-[#D9532F]/20 selection:text-[#1C1917] dark:bg-[#111010] dark:text-[#F5F2EB] dark:selection:bg-[#F06449]/30 dark:selection:text-[#F5F2EB]">
+      <body className="tray-canvas min-h-screen bg-[var(--tray-bg)] text-[var(--tray-ink)] antialiased selection:bg-[var(--tray-accent)]/20">
         <PwaRegister />
         {children}
       </body>

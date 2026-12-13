@@ -13,6 +13,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { detectTextKind } from '@/lib/detect';
@@ -464,9 +465,10 @@ export function TrayApp({
   const hasFilters = onlyPublic || kindFilter !== 'all' || activeTag !== null;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen overflow-x-hidden">
       {/* Centered Studio Header */}
-      <header className="sticky top-0 z-30 border-b border-[#E6E1D6] bg-[#F7F5F0]/85 px-4 py-3 backdrop-blur-md sm:px-6 dark:border-[#2B2826] dark:bg-[#111010]/85">
+      <header className="sticky top-0 z-30 border-b border-[var(--tray-border)] bg-[var(--tray-bg)]/85 px-4 py-3 backdrop-blur-md sm:px-6">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <button
             type="button"
@@ -479,30 +481,30 @@ export function TrayApp({
             }}
             className="flex shrink-0 items-center gap-2.5 rounded-lg transition hover:opacity-80"
           >
-            <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-[#1C1917] text-[#F7F5F0] shadow-xs dark:bg-[#F5F2EB] dark:text-[#111010]">
+            <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--tray-ink)] text-[var(--tray-bg)] shadow-xs">
               <Inbox className="h-4 w-4" />
-              <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#D9532F] ring-2 ring-[#F7F5F0] dark:bg-[#F06449] dark:ring-[#111010]" />
+              <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[var(--tray-accent)] ring-2 ring-[var(--tray-bg)]" />
             </div>
-            <span className="font-display text-2xl leading-none tracking-tight text-[#1C1917] dark:text-[#F5F2EB]">
+            <span className="font-display text-2xl leading-none tracking-tight text-[var(--tray-ink)]">
               Tray
             </span>
           </button>
 
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#78716C]" />
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--tray-muted)]" />
             <input
               ref={searchRef}
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search notes, code, links, files... (/)"
-              className="w-full rounded-xl border border-[#E6E1D6] bg-[#FFFDF9] py-1.5 pr-8 pl-9 text-base text-[#1C1917] placeholder:text-[#A8A29E] transition focus:border-[#D9532F]/60 focus:outline-none sm:text-sm dark:border-[#2B2826] dark:bg-[#191817] dark:text-[#F5F2EB] dark:placeholder:text-[#78716C] dark:focus:border-[#F06449]/60"
+              className="w-full rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] py-1.5 pr-8 pl-9 text-base text-[var(--tray-ink)] placeholder:text-[var(--tray-muted)]/70 transition focus:border-[var(--tray-accent)] focus:outline-none sm:text-sm"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[#78716C] hover:text-[#1C1917] dark:hover:text-[#F5F2EB]"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[var(--tray-muted)] hover:text-[var(--tray-ink)]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -512,7 +514,7 @@ export function TrayApp({
           {mode === 'guest' && (
             <Link
               href="/login"
-              className="inline-flex h-9 shrink-0 items-center rounded-xl border border-[#E6E1D6] bg-[#FFFDF9] px-3 text-xs font-medium text-[#1C1917] transition hover:border-[#D9532F]/50 hover:text-[#D9532F] sm:h-8 dark:border-[#2B2826] dark:bg-[#191817] dark:text-[#F5F2EB] dark:hover:border-[#F06449]/50 dark:hover:text-[#F06449]"
+              className="inline-flex h-9 shrink-0 items-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] px-3 text-xs font-medium text-[var(--tray-ink)] transition hover:border-[var(--tray-accent)] hover:text-[var(--tray-accent)] sm:h-8"
             >
               Sign in
             </Link>
@@ -523,7 +525,7 @@ export function TrayApp({
             onClick={() => setSettingsOpen(true)}
             aria-label="Settings"
             title="Settings"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E6E1D6] bg-[#FFFDF9] text-[#78716C] transition active:scale-95 hover:bg-[#EFECE6] hover:text-[#1C1917] sm:h-8 sm:w-8 dark:border-[#2B2826] dark:bg-[#191817] dark:text-[#A8A29E] dark:hover:bg-[#252321] dark:hover:text-[#F5F2EB]"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] transition active:scale-95 hover:bg-[var(--tray-surface-2)] hover:text-[var(--tray-ink)] sm:h-8 sm:w-8"
           >
             <Settings className="h-4 w-4" />
           </button>
@@ -561,13 +563,20 @@ export function TrayApp({
               <button
                 type="button"
                 onClick={() => setKindFilter('all')}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] sm:py-1 ${
+                className={`relative shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.97] sm:py-1 ${
                   kindFilter === 'all'
-                    ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
-                    : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
+                    ? 'text-[var(--tray-bg)]'
+                    : 'border border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
                 }`}
               >
-                All
+                {kindFilter === 'all' && (
+                  <motion.span
+                    layoutId="tray-format-pill"
+                    transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                    className="absolute inset-0 rounded-full bg-[var(--tray-ink)]"
+                  />
+                )}
+                <span className="relative z-10">All</span>
               </button>
 
               {typeFilters.map((f) => {
@@ -577,14 +586,23 @@ export function TrayApp({
                     key={f.id}
                     type="button"
                     onClick={() => setKindFilter(active ? 'all' : f.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] sm:py-1 ${
+                    className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.97] sm:py-1 ${
                       active
-                        ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                        : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
+                        ? 'text-[var(--tray-accent-fg)]'
+                        : 'border border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
                     }`}
                   >
-                    {f.icon}
-                    {f.label}
+                    {active && (
+                      <motion.span
+                        layoutId="tray-format-pill"
+                        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                        className="absolute inset-0 rounded-full bg-[var(--tray-accent)]"
+                      />
+                    )}
+                    <span className="relative z-10 inline-flex items-center gap-1.5">
+                      {f.icon}
+                      {f.label}
+                    </span>
                   </button>
                 );
               })}
@@ -671,38 +689,63 @@ export function TrayApp({
           </div>
         ) : (
           <div className="space-y-3">
-            {visibleItems.map((item) => (
-              <ItemCard
-                key={item.id}
-                item={item}
-                onUpdate={handleUpdate}
-                onDelete={handleDelete}
-                onOpenShare={setShareItem}
-                onOpenLightbox={(src, title, downloadHref) =>
-                  setLightbox({ src, title, downloadHref })
-                }
-                onTagClick={(tag) => setActiveTag(tag)}
-                onToast={(t) => pushToast(t)}
-              />
-            ))}
+            <AnimatePresence mode="popLayout" initial={false}>
+              {visibleItems.map((item) => (
+                <motion.div
+                  key={item.id}
+                  layout="position"
+                  initial={{ opacity: 0, y: 8, scale: 0.985 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.97 }}
+                  transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                >
+                  <ItemCard
+                    item={item}
+                    mode={mode}
+                    onUpdate={handleUpdate}
+                    onDelete={handleDelete}
+                    onOpenShare={setShareItem}
+                    onOpenLightbox={(src, title, downloadHref) =>
+                      setLightbox({ src, title, downloadHref })
+                    }
+                    onTagClick={(tag) => setActiveTag(tag)}
+                    onToast={(t) => pushToast(t)}
+                  />
+                </motion.div>
+              ))}
+            </AnimatePresence>
           </div>
         )}
       </main>
 
       {/* Global Drag & Drop Overlay */}
-      {dragging && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-6 backdrop-blur-xs">
-          <div className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-indigo-400 bg-white/95 px-10 py-12 text-center shadow-2xl dark:bg-zinc-900/95">
-            <UploadCloud className="h-10 w-10 text-indigo-500" />
-            <p className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-              Drop files or text into Tray
-            </p>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Images, PDFs, snippets, and links are auto-detected
-            </p>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {dragging && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6 backdrop-blur-xs"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              className="flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-[var(--tray-accent)] bg-[var(--tray-surface)]/95 px-10 py-12 text-center shadow-2xl"
+            >
+              <UploadCloud className="h-10 w-10 text-[var(--tray-accent)]" />
+              <p className="text-base font-semibold text-[var(--tray-ink)]">
+                Drop files or text into Tray
+              </p>
+              <p className="text-xs text-[var(--tray-muted)]">
+                Images, PDFs, snippets, and links are auto-detected
+              </p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <ShareModal
         item={shareItem}
@@ -737,5 +780,6 @@ export function TrayApp({
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
     </div>
+    </MotionConfig>
   );
 }
