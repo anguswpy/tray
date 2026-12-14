@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
   FileArchive,
   FileText,
   Flame,
@@ -27,7 +28,12 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { formatBytes, formatRelativeTime, stripTrackingParams } from '@/lib/detect';
+import {
+  deriveSiteName,
+  formatBytes,
+  formatRelativeTime,
+  stripTrackingParams,
+} from '@/lib/detect';
 import { getGuestBlobUrl } from '@/lib/guest-store';
 import { renderMarkdownToHtml } from '@/lib/markdown';
 import type { TrayItem } from '@/lib/types';
@@ -52,7 +58,13 @@ export function ItemCard({
   onUpdate: (id: string, patch: Partial<TrayItem>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onOpenShare: (item: TrayItem) => void;
-  onOpenLightbox: (src: string, title: string | null, downloadHref: string) => void;
+  onOpenLightbox: (
+    src: string,
+    title: string | null,
+    downloadHref: string,
+    kind?: TrayItem['kind'],
+    mimeType?: string | null
+  ) => void;
   onOpenMetadata: (item: TrayItem, fileUrl: string | null) => void;
   onOpenImageTools: (item: TrayItem, fileUrl: string) => void;
   onOpenPdfTools: (item: TrayItem, fileUrl: string) => void;
@@ -463,21 +475,41 @@ export function ItemCard({
                   </button>
                 )}
 
-                {(item.kind === 'text' || item.kind === 'markdown') && item.content && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setMenuOpen(false);
-                      const cleaned = item.content!.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-                      await onUpdate(item.id, { content: cleaned });
-                      onToast('Whitespace cleaned');
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
-                    Clean whitespace
-                  </button>
-                )}
+                {(item.kind === 'text' || item.kind === 'markdown' || item.kind === 'code') &&
+                  item.content && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        const ext =
+                          item.kind === 'markdown'
+                            ? 'md'
+                            : item.language === 'json'
+                            ? 'json'
+                            : item.language === 'typescript'
+                            ? 'ts'
+                            : item.language === 'python'
+                            ? 'py'
+                            : 'txt';
+                        const name = `${(item.title || 'tray-note')
+                          .toLowerCase()
+                          .replace(/[^a-z0-9-_]+/g, '-')
+                          .slice(0, 40)}.${ext}`;
+                        const blob = new Blob([item.content!], { type: 'text/plain;charset=utf-8' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = name;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        onToast(`Exported ${name}`);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
+                      Export as file
+                    </button>
+                  )}
 
                 {item.kind === 'link' && item.url && (
                   <button
@@ -645,15 +677,22 @@ export function ItemCard({
                   </p>
                 </div>
               </div>
-              <a
-                href={fileUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenLightbox(
+                    fileUrl,
+                    item.fileName || item.title,
+                    downloadUrl,
+                    item.kind,
+                    item.mimeType
+                  )
+                }
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
-                Open
-                <ExternalLink className="h-3 w-3" />
-              </a>
+                <Eye className="h-3.5 w-3.5" />
+                Preview
+              </button>
             </div>
           )}
 
@@ -679,7 +718,17 @@ export function ItemCard({
                   <Globe className="mt-0.5 h-5 w-5 shrink-0 text-indigo-500" />
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--tray-muted)]">
+                    <span className="text-[var(--tray-ink)]">
+                      {item.urlMeta?.siteName ||
+                        (item.urlMeta?.hostname ? deriveSiteName(item.urlMeta.hostname) : 'Website')}
+                    </span>
+                    <span>·</span>
+                    <span className="truncate font-mono">
+                      {item.urlMeta?.hostname || item.url}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
                     {item.urlMeta?.title || item.title || item.urlMeta?.hostname || item.url}
                   </p>
                   {item.urlMeta?.description && (
@@ -687,9 +736,6 @@ export function ItemCard({
                       {item.urlMeta.description}
                     </p>
                   )}
-                  <p className="mt-1 truncate text-[11px] text-zinc-400 dark:text-zinc-500">
-                    {item.urlMeta?.hostname || item.url}
-                  </p>
                 </div>
               </div>
               {item.urlMeta?.image ? (

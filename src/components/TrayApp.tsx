@@ -39,7 +39,6 @@ import { ImageToolsModal } from './ImageToolsModal';
 import { ItemCard } from './ItemCard';
 import { LightboxModal } from './LightboxModal';
 import { MetadataModal } from './MetadataModal';
-import { NearbyModal } from './NearbyModal';
 import { PdfToolsModal } from './PdfToolsModal';
 import { SettingsModal } from './SettingsModal';
 import { ShareModal } from './ShareModal';
@@ -61,7 +60,12 @@ export function TrayApp({
   const [kindFilter, setKindFilter] = useState<ItemKind | 'all'>('all');
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [shareItem, setShareItem] = useState<TrayItem | null>(null);
+  const [shareModal, setShareModal] = useState<{
+    open: boolean;
+    item: TrayItem | null;
+    fileUrl: string | null;
+    tab: 'link' | 'nearby';
+  }>({ open: false, item: null, fileUrl: null, tab: 'link' });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [metadataTarget, setMetadataTarget] = useState<{
     item: TrayItem;
@@ -86,6 +90,8 @@ export function TrayApp({
     src: string;
     title: string | null;
     downloadHref: string;
+    kind?: TrayItem['kind'];
+    mimeType?: string | null;
   } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -503,7 +509,7 @@ export function TrayApp({
           target.isContentEditable);
 
       if (e.key === 'Escape') {
-        setShareItem(null);
+        setShareModal((s) => ({ ...s, open: false }));
         setSettingsOpen(false);
         setLightbox(null);
         if (isEditable) (target as HTMLElement).blur();
@@ -667,8 +673,7 @@ export function TrayApp({
           <button
             type="button"
             onClick={() => {
-              setNearbyItem(null);
-              setNearbyOpen(true);
+              setShareModal({ open: true, item: null, fileUrl: null, tab: 'nearby' });
             }}
             aria-label="Nearby Drop"
             title="Nearby Drop (AirDrop)"
@@ -718,22 +723,22 @@ export function TrayApp({
           </div>
         )}
 
-        {!showArchive ? (
-          <Composer
-            inputRef={composerRef}
-            onCreateText={handleCreateText}
-            onUploadFiles={handleUploadFiles}
-            onToast={(t) => pushToast(t, 'info')}
-          />
-        ) : (
-          <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
-            <span className="font-medium text-zinc-700 dark:text-zinc-300">
+        <Composer
+          inputRef={composerRef}
+          onCreateText={handleCreateText}
+          onUploadFiles={handleUploadFiles}
+          onToast={(t) => pushToast(t, 'info')}
+        />
+
+        {showArchive && (
+          <div className="flex items-center justify-between rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] px-4 py-2 text-xs">
+            <span className="font-medium text-[var(--tray-ink)]">
               Viewing Archive
             </span>
             <button
               type="button"
               onClick={() => setShowArchive(false)}
-              className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              className="font-medium text-[var(--tray-accent)] hover:underline"
             >
               Back to Tray
             </button>
@@ -918,18 +923,19 @@ export function TrayApp({
                     mode={mode}
                     onUpdate={handleUpdate}
                     onDelete={handleDelete}
-                    onOpenShare={setShareItem}
-                    onOpenLightbox={(src, title, downloadHref) =>
-                      setLightbox({ src, title, downloadHref })
+                    onOpenShare={(it) =>
+                      setShareModal({ open: true, item: it, fileUrl: null, tab: 'link' })
+                    }
+                    onOpenLightbox={(src, title, downloadHref, kind, mimeType) =>
+                      setLightbox({ src, title, downloadHref, kind, mimeType })
                     }
                     onOpenMetadata={(it, url) => setMetadataTarget({ item: it, fileUrl: url })}
                     onOpenImageTools={(it, url) => setImageToolsTarget({ item: it, fileUrl: url })}
                     onOpenPdfTools={(it, url) => setPdfToolsTarget({ item: it, fileUrl: url })}
                     onZipFile={handleZipFile}
-                    onSendNearby={(it, url) => {
-                      setNearbyItem({ item: it, fileUrl: url });
-                      setNearbyOpen(true);
-                    }}
+                    onSendNearby={(it, url) =>
+                      setShareModal({ open: true, item: it, fileUrl: url, tab: 'nearby' })
+                    }
                     onTagClick={(tag) => setActiveTag(tag)}
                     onToast={(t) => pushToast(t)}
                   />
@@ -970,12 +976,18 @@ export function TrayApp({
       </AnimatePresence>
 
       <ShareModal
-        item={shareItem}
-        onClose={() => setShareItem(null)}
+        open={shareModal.open}
+        item={shareModal.item}
+        fileUrl={shareModal.fileUrl}
+        initialTab={shareModal.tab}
+        mode={mode}
+        onClose={() => setShareModal((s) => ({ ...s, open: false }))}
         onUpdated={(updated) => {
           setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
-          setShareItem(updated);
+          setShareModal((s) => ({ ...s, item: updated }));
         }}
+        onReceiveText={(content) => handleCreateText(content)}
+        onReceiveFile={(file) => handleUploadFiles([file])}
         onToast={(t) => pushToast(t)}
       />
 
@@ -1010,22 +1022,12 @@ export function TrayApp({
         onToast={(t) => pushToast(t)}
       />
 
-      <NearbyModal
-        open={nearbyOpen}
-        preloadedItem={nearbyItem}
-        onClose={() => {
-          setNearbyOpen(false);
-          setNearbyItem(null);
-        }}
-        onReceiveText={(content) => handleCreateText(content)}
-        onReceiveFile={(file) => handleUploadFiles([file])}
-        onToast={(t) => pushToast(t)}
-      />
-
       <LightboxModal
         src={lightbox?.src ?? null}
         title={lightbox?.title}
         downloadHref={lightbox?.downloadHref}
+        kind={lightbox?.kind}
+        mimeType={lightbox?.mimeType}
         onClose={() => setLightbox(null)}
       />
 

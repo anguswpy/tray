@@ -1,26 +1,29 @@
 'use client';
 
+import { PDFDocument, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
 import {
-  ArrowDown,
-  ArrowUp,
   Download,
   FileText,
+  GripVertical,
+  Lock,
   Plus,
   RotateCw,
   Save,
   Trash2,
+  Unlock,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { formatBytes } from '@/lib/detect';
 import type { TrayItem } from '@/lib/types';
 
 interface PageEntry {
+  id: string;
   sourceIndex: number;
   rotate: number;
   included: boolean;
+  thumbUrl: string | null;
 }
 
 export function PdfToolsModal({
@@ -38,46 +41,131 @@ export function PdfToolsModal({
 }) {
   const [sourceBytes, setSourceBytes] = useState<ArrayBuffer | null>(null);
   const [pages, setPages] = useState<PageEntry[]>([]);
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [mergeFiles, setMergeFiles] = useState<File[]>([]);
   const [addPageNumbers, setAddPageNumbers] = useState(false);
   const [compressStreams, setCompressStreams] = useState(true);
   const [watermark, setWatermark] = useState('');
+  const [lockPassword, setLockPassword] = useState('');
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState('');
+  const [wasLocked, setWasLocked] = useState(false);
+  const [saveUnlocked, setSaveUnlocked] = useState(true);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const loadPdfWithOptionalPassword = useCallback(
+    async (buf: ArrayBuffer, password?: string) => {
+      setLoading(true);
+      try {
+        const doc = await PDFDocument.load(buf, {
+          ...(password !== undefined ? { password } : {}),
+        });
+        const count = doc.getPageCount();
+        setWasLocked(Boolean(password !== undefined || doc.isEncrypted));
+        setNeedsPassword(false);
+
+        // Render page thumbnails using pdfjs-dist
+        const pdfjs = await import('pdfjs-dist');
+        pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+        const loadingTask = pdfjs.getDocument({
+          data: new Uint8Array(buf.slice(0)),
+          ...(password !== undefined ? { password } : {}),
+        });
+        const pdf = await loadingTask.promise;
+
+        const entries: PageEntry[] = [];
+        for (let i = 1; i <= count; i++) {
+          let thumbUrl: string | null = null;
+          try {
+            const page = await pdf.getPage(i);
+            const viewport = page.getViewport({ scale: 0.75 });
+            const canvas = document.createElement('canvas');
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+              thumbUrl = canvas.toDataURL('image/jpeg', 0.82);
+            }
+          } catch {
+            // fallback without thumbnail
+          }
+          entries.push({
+            id: `p-${i - 1}`,
+            sourceIndex: i - 1,
+            rotate: 0,
+            included: true,
+            thumbUrl,
+          });
+        }
+        setPages(entries);
+        setSelectedIdx(0);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (/encrypt|password/i.test(msg)) {
+          setNeedsPassword(true);
+          if (password !== undefined) {
+            onToast('Incorrect PDF password');
+          }
+        } else {
+          onToast('Could not read PDF');
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [onToast]
+  );
 
   useEffect(() => {
     if (!item || !fileUrl) return;
     let cancelled = false;
-    setLoading(true);
     setPages([]);
     setMergeFiles([]);
+    setLockPassword('');
+    setUnlockPassword('');
+    setNeedsPassword(false);
+    setWasLocked(false);
+    setLoading(true);
+
     fetch(fileUrl)
       .then((r) => r.arrayBuffer())
-      .then(async (buf) => {
+      .then((buf) => {
         if (cancelled) return;
         setSourceBytes(buf);
-        const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
-        const count = doc.getPageCount();
-        setPages(
-          Array.from({ length: count }, (_, idx) => ({
-            sourceIndex: idx,
-            rotate: 0,
-            included: true,
-          }))
-        );
+        return loadPdfWithOptionalPassword(buf);
       })
-      .catch(() => onToast('Could not read PDF'))
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+      .catch(() => {
+        if (!cancelled) {
+          onToast('Could not load PDF');
+          setLoading(false);
+        }
       });
+
     return () => {
       cancelled = true;
     };
-  }, [item, fileUrl, onToast]);
+  }, [item, fileUrl, loadPdfWithOptionalPassword, onToast]);
+
+  const handleDropPage = (targetIdx: number) => {
+    if (dragIdx === null || dragIdx === targetIdx) return;
+    setPages((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(dragIdx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+    setSelectedIdx(targetIdx);
+    setDragIdx(null);
+  };
 
   const buildPdf = async (): Promise<File | null> => {
     if (!sourceBytes || !item) return null;
-    const srcDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+    const srcDoc = await PDFDocument.load(sourceBytes, {
+      ...(unlockPassword ? { password: unlockPassword } : {}),
+    });
     const outDoc = await PDFDocument.create();
 
     const activePages = pages.filter((p) => p.included);
@@ -113,8 +201,7 @@ export function PdfToolsModal({
       outDoc.getPages().forEach((page, idx) => {
         const { width, height } = page.getSize();
         if (addPageNumbers) {
-          const label = `${idx + 1} / ${total}`;
-          page.drawText(label, {
+          outDoc.getPage(idx).drawText(`${idx + 1} / ${total}`, {
             x: width / 2 - 14,
             y: 18,
             size: 10,
@@ -136,12 +223,36 @@ export function PdfToolsModal({
       });
     }
 
-    const bytes = await outDoc.save({ useObjectStreams: compressStreams });
+    const finalPassword = lockPassword.trim()
+      ? lockPassword.trim()
+      : wasLocked && !saveUnlocked && unlockPassword
+      ? unlockPassword
+      : null;
+
+    if (finalPassword) {
+      outDoc.encrypt({
+        userPassword: finalPassword,
+        ownerPassword: finalPassword,
+        permissions: {
+          printing: 'highResolution',
+          modifying: false,
+          copying: false,
+          annotating: true,
+        },
+      });
+    }
+
+    const bytes = await outDoc.save({
+      useObjectStreams: finalPassword ? false : compressStreams,
+    });
     const baseName = (item.fileName || 'document').replace(/\.pdf$/i, '');
-    return new File([new Uint8Array(bytes)], `${baseName}-edited.pdf`, {
+    const suffix = finalPassword ? '-locked' : wasLocked && saveUnlocked ? '-unlocked' : '-edited';
+    return new File([new Uint8Array(bytes)], `${baseName}${suffix}.pdf`, {
       type: 'application/pdf',
     });
   };
+
+  const selectedPage = pages[selectedIdx];
 
   return (
     <AnimatePresence>
@@ -151,223 +262,306 @@ export function PdfToolsModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-0 backdrop-blur-xs sm:p-4"
           onClick={onClose}
         >
           <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.97 }}
+            initial={{ opacity: 0, scale: 0.97 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.97 }}
             transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-            className="pb-safe w-full max-w-lg rounded-t-3xl border border-[var(--tray-border)] bg-[var(--tray-surface)] p-5 shadow-xl sm:rounded-2xl sm:pb-5"
+            className="flex h-full w-full flex-col overflow-hidden bg-[var(--tray-surface)] shadow-2xl sm:h-[92vh] sm:max-w-6xl sm:rounded-2xl sm:border sm:border-[var(--tray-border)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
+            {/* Top Studio Bar */}
+            <div className="flex items-center justify-between border-b border-[var(--tray-border)] px-4 py-3">
+              <div className="flex items-center gap-2.5">
                 <FileText className="h-4 w-4 text-[var(--tray-accent)]" />
                 <h2 className="font-display text-xl leading-none text-[var(--tray-ink)]">
-                  PDF Tools
+                  PDF Studio
                 </h2>
+                <span className="hidden truncate font-mono text-xs text-[var(--tray-muted)] sm:inline">
+                  {item.fileName} · {formatBytes(item.fileSize)}
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg p-1 text-[var(--tray-muted)] hover:bg-[var(--tray-surface-2)] hover:text-[var(--tray-ink)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                {!needsPassword && !loading && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const file = await buildPdf();
+                          if (!file) return;
+                          const url = URL.createObjectURL(file);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = file.name;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-1.5 text-xs font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const file = await buildPdf();
+                          if (!file) return;
+                          await onSaveNew(file);
+                          onToast(`Saved ${file.name}`);
+                          onClose();
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--tray-accent)] px-4 py-1.5 text-xs font-medium text-[var(--tray-accent-fg)] hover:bg-[var(--tray-accent-hover)] disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {busy ? 'Processing...' : 'Save to Tray'}
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-lg p-1.5 text-[var(--tray-muted)] hover:bg-[var(--tray-surface-2)] hover:text-[var(--tray-ink)]"
+                  aria-label="Close PDF Studio"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
-            {loading ? (
-              <p className="py-8 text-center text-xs text-[var(--tray-muted)]">Loading PDF pages...</p>
+            {needsPassword ? (
+              <div className="flex flex-1 items-center justify-center p-6">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (sourceBytes) {
+                      loadPdfWithOptionalPassword(sourceBytes, unlockPassword);
+                    }
+                  }}
+                  className="w-full max-w-sm space-y-3 rounded-2xl border border-[var(--tray-border)] bg-[var(--tray-bg)] p-5 text-center"
+                >
+                  <Lock className="mx-auto h-7 w-7 text-[var(--tray-accent)]" />
+                  <h3 className="text-sm font-semibold text-[var(--tray-ink)]">
+                    This PDF is password-protected
+                  </h3>
+                  <p className="text-xs text-[var(--tray-muted)]">
+                    Enter the password to preview, edit, or save an unlocked copy.
+                  </p>
+                  <input
+                    type="password"
+                    value={unlockPassword}
+                    onChange={(e) => setUnlockPassword(e.target.value)}
+                    placeholder="Enter PDF password"
+                    className="w-full rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] px-3 py-2 text-xs text-[var(--tray-ink)] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--tray-accent)] px-4 py-2 text-xs font-medium text-[var(--tray-accent-fg)]"
+                  >
+                    <Unlock className="h-3.5 w-3.5" />
+                    Unlock PDF
+                  </button>
+                </form>
+              </div>
+            ) : loading ? (
+              <div className="flex flex-1 items-center justify-center text-xs text-[var(--tray-muted)]">
+                Rendering PDF pages...
+              </div>
             ) : (
-              <div className="space-y-4">
-                {/* Pages list */}
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="font-medium text-[var(--tray-muted)]">
-                      Pages ({pages.filter((p) => p.included).length} of {pages.length} selected)
-                    </span>
-                    <span className="font-mono text-[11px] text-[var(--tray-muted)]">
-                      Original: {formatBytes(item.fileSize)}
+              <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
+                {/* Left: Draggable Thumbnail Grid */}
+                <div className="flex-1 overflow-y-auto bg-[var(--tray-bg)] p-4">
+                  <div className="mb-3 flex items-center justify-between text-xs text-[var(--tray-muted)]">
+                    <span>
+                      Drag pages to reorder · {pages.filter((p) => p.included).length} of{' '}
+                      {pages.length} selected
                     </span>
                   </div>
-                  <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] p-2">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
                     {pages.map((p, idx) => (
                       <div
-                        key={p.sourceIndex}
-                        className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs ${
-                          p.included
-                            ? 'border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-ink)]'
-                            : 'border-transparent bg-transparent text-[var(--tray-muted)] opacity-50'
-                        }`}
+                        key={p.id}
+                        draggable
+                        onDragStart={() => setDragIdx(idx)}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={() => handleDropPage(idx)}
+                        onClick={() => setSelectedIdx(idx)}
+                        className={`group relative cursor-grab rounded-xl border p-2 transition active:cursor-grabbing ${
+                          selectedIdx === idx
+                            ? 'border-[var(--tray-accent)] bg-[var(--tray-surface)] shadow-sm'
+                            : 'border-[var(--tray-border)] bg-[var(--tray-surface)] hover:border-[var(--tray-border-hover)]'
+                        } ${!p.included ? 'opacity-45' : ''}`}
                       >
-                        <span className="font-mono">
-                          Page {p.sourceIndex + 1}
-                          {p.rotate !== 0 ? ` (${p.rotate}°)` : ''}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPages((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx ? { ...x, rotate: (x.rotate + 90) % 360 } : x
-                                )
-                              )
-                            }
-                            title="Rotate 90°"
-                            className="rounded p-1 hover:bg-[var(--tray-surface-2)]"
-                          >
-                            <RotateCw className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() =>
-                              setPages((prev) => {
-                                const copy = [...prev];
-                                [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                                return copy;
-                              })
-                            }
-                            title="Move up"
-                            className="rounded p-1 hover:bg-[var(--tray-surface-2)] disabled:opacity-30"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === pages.length - 1}
-                            onClick={() =>
-                              setPages((prev) => {
-                                const copy = [...prev];
-                                [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
-                                return copy;
-                              })
-                            }
-                            title="Move down"
-                            className="rounded p-1 hover:bg-[var(--tray-surface-2)] disabled:opacity-30"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPages((prev) =>
-                                prev.map((x, i) =>
-                                  i === idx ? { ...x, included: !x.included } : x
-                                )
-                              )
-                            }
-                            title={p.included ? 'Remove page' : 'Restore page'}
-                            className="rounded p-1 text-rose-500 hover:bg-rose-500/10"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                        <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--tray-muted)]">
+                          <span className="inline-flex items-center gap-1 font-mono">
+                            <GripVertical className="h-3 w-3" />
+                            #{idx + 1}
+                          </span>
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPages((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, rotate: (x.rotate + 90) % 360 } : x
+                                  )
+                                );
+                              }}
+                              title="Rotate 90°"
+                              className="rounded p-1 hover:bg-[var(--tray-surface-2)]"
+                            >
+                              <RotateCw className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPages((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, included: !x.included } : x
+                                  )
+                                );
+                              }}
+                              title={p.included ? 'Remove page' : 'Restore page'}
+                              className="rounded p-1 text-rose-500 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex aspect-[3/4] items-center justify-center overflow-hidden rounded-lg border border-[var(--tray-border)] bg-white">
+                          {p.thumbUrl ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={p.thumbUrl}
+                              alt={`Page ${p.sourceIndex + 1}`}
+                              style={{ transform: `rotate(${p.rotate}deg)` }}
+                              className="max-h-full max-w-full object-contain transition-transform"
+                            />
+                          ) : (
+                            <span className="font-mono text-xs text-zinc-400">
+                              Page {p.sourceIndex + 1}
+                            </span>
+                          )}
                         </div>
                       </div>
                     ))}
                   </div>
                 </div>
 
-                {/* Merge PDF */}
-                <div className="flex items-center justify-between rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs">
-                  <span className="text-[var(--tray-muted)]">
-                    {mergeFiles.length > 0
-                      ? `Merging +${mergeFiles.length} PDF(s)`
-                      : 'Append / Merge another PDF'}
-                  </span>
-                  <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--tray-border)] bg-[var(--tray-surface)] px-2.5 py-1 font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]">
-                    <Plus className="h-3.5 w-3.5" />
-                    Add PDF
-                    <input
-                      type="file"
-                      accept="application/pdf"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        const files = Array.from(e.target.files || []);
-                        if (files.length > 0) setMergeFiles((prev) => [...prev, ...files]);
-                      }}
-                    />
-                  </label>
-                </div>
+                {/* Right: Live Preview + Controls */}
+                <div className="flex w-full shrink-0 flex-col gap-3 overflow-y-auto border-t border-[var(--tray-border)] bg-[var(--tray-surface)] p-4 lg:w-80 lg:border-t-0 lg:border-l">
+                  {selectedPage?.thumbUrl && (
+                    <div className="hidden lg:block">
+                      <p className="mb-1.5 text-xs font-medium text-[var(--tray-muted)]">
+                        Page {selectedPage.sourceIndex + 1} Preview
+                      </p>
+                      <div className="flex h-52 items-center justify-center overflow-hidden rounded-xl border border-[var(--tray-border)] bg-white p-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={selectedPage.thumbUrl}
+                          alt="Selected page preview"
+                          style={{ transform: `rotate(${selectedPage.rotate}deg)` }}
+                          className="max-h-full max-w-full object-contain transition-transform"
+                        />
+                      </div>
+                    </div>
+                  )}
 
-                {/* Options */}
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <label className="flex items-center gap-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-[var(--tray-ink)]">
-                    <input
-                      type="checkbox"
-                      checked={compressStreams}
-                      onChange={(e) => setCompressStreams(e.target.checked)}
-                      className="accent-[var(--tray-accent)]"
-                    />
-                    Optimize / Compress
-                  </label>
-                  <label className="flex items-center gap-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-[var(--tray-ink)]">
-                    <input
-                      type="checkbox"
-                      checked={addPageNumbers}
-                      onChange={(e) => setAddPageNumbers(e.target.checked)}
-                      className="accent-[var(--tray-accent)]"
-                    />
-                    Add page numbers
-                  </label>
-                </div>
+                  {/* Merge PDF */}
+                  <div className="flex items-center justify-between rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs">
+                    <span className="text-[var(--tray-muted)]">
+                      {mergeFiles.length > 0
+                        ? `+${mergeFiles.length} PDF(s) to merge`
+                        : 'Merge another PDF'}
+                    </span>
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--tray-border)] bg-[var(--tray-surface)] px-2.5 py-1 font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]">
+                      <Plus className="h-3.5 w-3.5" />
+                      Add PDF
+                      <input
+                        type="file"
+                        accept="application/pdf"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files || []);
+                          if (files.length > 0) setMergeFiles((prev) => [...prev, ...files]);
+                        }}
+                      />
+                    </label>
+                  </div>
 
-                <input
-                  type="text"
-                  value={watermark}
-                  onChange={(e) => setWatermark(e.target.value)}
-                  placeholder="Optional watermark text (e.g. CONFIDENTIAL)"
-                  className="w-full rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs text-[var(--tray-ink)] placeholder:text-[var(--tray-muted)] focus:outline-none"
-                />
+                  {/* Lock / Unlock */}
+                  {wasLocked && (
+                    <label className="flex items-center gap-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs text-[var(--tray-ink)]">
+                      <input
+                        type="checkbox"
+                        checked={saveUnlocked}
+                        onChange={(e) => setSaveUnlocked(e.target.checked)}
+                        className="accent-[var(--tray-accent)]"
+                      />
+                      Save unlocked (remove password)
+                    </label>
+                  )}
 
-                <div className="flex items-center justify-end gap-2 border-t border-[var(--tray-border)] pt-3">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const file = await buildPdf();
-                        if (!file) return;
-                        const url = URL.createObjectURL(file);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = file.name;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const file = await buildPdf();
-                        if (!file) return;
-                        await onSaveNew(file);
-                        onToast(`Saved ${file.name}`);
-                        onClose();
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--tray-accent)] px-4 py-2 text-xs font-medium text-[var(--tray-accent-fg)] hover:bg-[var(--tray-accent-hover)] disabled:opacity-50"
-                  >
-                    <Save className="h-3.5 w-3.5" />
-                    {busy ? 'Processing...' : 'Save to Tray'}
-                  </button>
+                  <div>
+                    <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-[var(--tray-muted)]">
+                      <Lock className="h-3.5 w-3.5" />
+                      Lock with password (AES-256)
+                    </label>
+                    <input
+                      type="password"
+                      value={lockPassword}
+                      onChange={(e) => setLockPassword(e.target.value)}
+                      placeholder="Optional password to lock PDF"
+                      className="w-full rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs text-[var(--tray-ink)] placeholder:text-[var(--tray-muted)] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Options */}
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <label className="flex items-center gap-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-[var(--tray-ink)]">
+                      <input
+                        type="checkbox"
+                        checked={compressStreams}
+                        onChange={(e) => setCompressStreams(e.target.checked)}
+                        className="accent-[var(--tray-accent)]"
+                      />
+                      Optimize
+                    </label>
+                    <label className="flex items-center gap-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-[var(--tray-ink)]">
+                      <input
+                        type="checkbox"
+                        checked={addPageNumbers}
+                        onChange={(e) => setAddPageNumbers(e.target.checked)}
+                        className="accent-[var(--tray-accent)]"
+                      />
+                      Page #
+                    </label>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={watermark}
+                    onChange={(e) => setWatermark(e.target.value)}
+                    placeholder="Optional watermark text"
+                    className="w-full rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs text-[var(--tray-ink)] placeholder:text-[var(--tray-muted)] focus:outline-none"
+                  />
                 </div>
               </div>
             )}

@@ -55,6 +55,7 @@ export function detectTextKind(raw: string): DetectedTextResult {
           hostname: cleanHostname,
           pathname: parsed.pathname || '/',
           protocol: parsed.protocol.replace(':', ''),
+          siteName: deriveSiteName(cleanHostname),
           favicon: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanHostname)}&sz=64`,
         },
         extractedTags: [],
@@ -247,6 +248,34 @@ export function computeExpiryIso(option: ShareExpiryOption): string | null {
   const now = Date.now();
   const hours = option === '1h' ? 1 : option === '24h' ? 24 : 24 * 7;
   return new Date(now + hours * 60 * 60 * 1000).toISOString();
+}
+
+export function deriveSiteName(hostname: string): string {
+  const host = hostname.toLowerCase().replace(/^www\./, '');
+  const known: Record<string, string> = {
+    'github.com': 'GitHub',
+    'youtube.com': 'YouTube',
+    'youtu.be': 'YouTube',
+    'x.com': 'X',
+    'twitter.com': 'X',
+    'nextjs.org': 'Next.js',
+    'vercel.com': 'Vercel',
+    'figma.com': 'Figma',
+    'notion.so': 'Notion',
+    'docs.google.com': 'Google Docs',
+    'drive.google.com': 'Google Drive',
+    'reddit.com': 'Reddit',
+    'wikipedia.org': 'Wikipedia',
+    'en.wikipedia.org': 'Wikipedia',
+    'linkedin.com': 'LinkedIn',
+    'medium.com': 'Medium',
+    'apple.com': 'Apple',
+    'npmjs.com': 'npm',
+  };
+  if (known[host]) return known[host];
+  const parts = host.split('.');
+  const main = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+  return main.charAt(0).toUpperCase() + main.slice(1);
 }
 
 export function normalizeTags(tags: string[]): string[] {

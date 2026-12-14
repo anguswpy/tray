@@ -6,31 +6,50 @@ import {
   ExternalLink,
   Flame,
   Globe,
+  Radio,
   RefreshCw,
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import type { ShareExpiryOption, TrayItem } from '@/lib/types';
+import { NearbyPanel } from './NearbyPanel';
 
 export function ShareModal({
+  open,
   item,
+  fileUrl = null,
+  initialTab = 'link',
   mode = 'local',
   onClose,
   onUpdated,
+  onReceiveText,
+  onReceiveFile,
   onToast,
 }: {
+  open: boolean;
   item: TrayItem | null;
+  fileUrl?: string | null;
+  initialTab?: 'link' | 'nearby';
   mode?: 'local' | 'supabase' | 'guest';
   onClose: () => void;
   onUpdated: (updated: TrayItem) => void;
+  onReceiveText: (content: string) => Promise<void>;
+  onReceiveFile: (file: File) => Promise<void>;
   onToast: (text: string) => void;
 }) {
+  const [tab, setTab] = useState<'link' | 'nearby'>(initialTab);
   const [expiresIn, setExpiresIn] = useState<ShareExpiryOption>('24h');
   const [burnAfterView, setBurnAfterView] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setTab(item ? initialTab : 'nearby');
+    }
+  }, [open, item, initialTab]);
 
   useEffect(() => {
     if (!item) return;
@@ -69,7 +88,7 @@ export function ShareModal({
       .catch(() => setQrDataUrl(null));
   }, [shareUrl]);
 
-  if (!item) return null;
+  if (!open) return null;
 
   const updateShare = async (patch: {
     enabled: boolean;
@@ -77,6 +96,7 @@ export function ShareModal({
     burnAfterView?: boolean;
     regenerate?: boolean;
   }) => {
+    if (!item) return;
     setSaving(true);
     try {
       const res = await fetch(`/api/items/${item.id}/share`, {
@@ -113,9 +133,13 @@ export function ShareModal({
       >
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Globe className="h-4 w-4 text-indigo-500" />
-            <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-              Public Link
+            {tab === 'nearby' ? (
+              <Radio className="h-4 w-4 text-[var(--tray-accent)]" />
+            ) : (
+              <Globe className="h-4 w-4 text-[var(--tray-accent)]" />
+            )}
+            <h2 className="font-display text-xl leading-none text-[var(--tray-ink)]">
+              {tab === 'nearby' ? 'Nearby Drop' : 'Public Link'}
             </h2>
           </div>
           <button
@@ -127,6 +151,44 @@ export function ShareModal({
           </button>
         </div>
 
+        {item && (
+          <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setTab('link')}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
+                tab === 'link'
+                  ? 'bg-[var(--tray-surface)] text-[var(--tray-ink)] shadow-xs'
+                  : 'text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Public Link
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('nearby')}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition ${
+                tab === 'nearby'
+                  ? 'bg-[var(--tray-surface)] text-[var(--tray-ink)] shadow-xs'
+                  : 'text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              Nearby Drop
+            </button>
+          </div>
+        )}
+
+        {tab === 'nearby' ? (
+          <NearbyPanel
+            active={open && tab === 'nearby'}
+            preloadedItem={item ? { item, fileUrl } : null}
+            onReceiveText={onReceiveText}
+            onReceiveFile={onReceiveFile}
+            onToast={onToast}
+          />
+        ) : (
         <div className="space-y-4">
           {mode === 'guest' ? (
             <div className="space-y-3 rounded-xl border border-[#E6E1D6] bg-[#F7F5F0] p-4 text-sm dark:border-[#2B2826] dark:bg-[#111010]">
@@ -145,7 +207,7 @@ export function ShareModal({
               </a>
             </div>
           ) : (
-          <>
+            <>
           {/* Enable Public Link */}
           <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 dark:border-zinc-800 dark:bg-zinc-950">
             <div>
@@ -159,9 +221,10 @@ export function ShareModal({
             <button
               type="button"
               role="switch"
-              aria-checked={item.shareEnabled}
-              disabled={saving}
+              aria-checked={item?.shareEnabled ?? false}
+              disabled={saving || !item}
               onClick={() =>
+                item &&
                 updateShare({
                   enabled: !item.shareEnabled,
                   expiresIn,
@@ -169,14 +232,14 @@ export function ShareModal({
                 })
               }
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                item.shareEnabled
+                item?.shareEnabled
                   ? 'bg-emerald-500'
                   : 'bg-zinc-300 dark:bg-zinc-700'
               }`}
             >
               <span
                 className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                  item.shareEnabled ? 'translate-x-5' : 'translate-x-0'
+                  item?.shareEnabled ? 'translate-x-5' : 'translate-x-0'
                 }`}
               />
             </button>
@@ -202,7 +265,7 @@ export function ShareModal({
                   disabled={saving}
                   onClick={() => {
                     setExpiresIn(opt.id);
-                    if (item.shareEnabled) {
+                    if (item?.shareEnabled) {
                       updateShare({
                         enabled: true,
                         expiresIn: opt.id,
@@ -243,7 +306,7 @@ export function ShareModal({
               onClick={() => {
                 const next = !burnAfterView;
                 setBurnAfterView(next);
-                if (item.shareEnabled) {
+                if (item?.shareEnabled) {
                   updateShare({
                     enabled: true,
                     expiresIn,
@@ -307,10 +370,10 @@ export function ShareModal({
                   </div>
                   <div className="flex w-full items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
                     <span>
-                      {item.shareViews} {item.shareViews === 1 ? 'view' : 'views'}
-                      {item.shareBurnedAt
+                      {item?.shareViews ?? 0} {item?.shareViews === 1 ? 'view' : 'views'}
+                      {item?.shareBurnedAt
                         ? ' · Burned'
-                        : item.shareExpiresAt
+                        : item?.shareExpiresAt
                         ? ` · Expires ${new Date(item.shareExpiresAt).toLocaleDateString()}`
                         : ' · Never expires'}
                     </span>
@@ -338,6 +401,7 @@ export function ShareModal({
           </>
           )}
         </div>
+        )}
       </div>
     </div>
   );

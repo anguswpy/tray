@@ -1,3 +1,4 @@
+import { deriveSiteName } from './detect';
 import type { UrlMeta } from './types';
 
 function isPrivateOrBlockedHost(hostname: string): boolean {
@@ -73,7 +74,8 @@ export async function enrichUrlMeta(url: string, baseMeta: UrlMeta): Promise<Url
     const res = await fetch(url, {
       signal: AbortSignal.timeout(2500),
       headers: {
-        'User-Agent': 'TrayBot/1.0 (+https://sharetray.vercel.app)',
+        'User-Agent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
         Accept: 'text/html,application/xhtml+xml',
       },
       redirect: 'follow',
@@ -128,8 +130,14 @@ export async function enrichUrlMeta(url: string, baseMeta: UrlMeta): Promise<Url
       }
     }
 
+    const siteName =
+      extractMetaContent(html, ['og:site_name', 'application-name'])?.slice(0, 60) ||
+      baseMeta.siteName ||
+      deriveSiteName(parsed.hostname);
+
     return {
       ...baseMeta,
+      siteName,
       ...(title ? { title } : {}),
       ...(description ? { description } : {}),
       ...(image ? { image } : {}),

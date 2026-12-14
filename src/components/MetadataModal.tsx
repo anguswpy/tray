@@ -2,7 +2,7 @@
 
 import { Check, Copy, Info, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument } from '@cantoo/pdf-lib';
 import { useEffect, useState } from 'react';
 import { formatBytes } from '@/lib/detect';
 import type { TrayItem } from '@/lib/types';
@@ -21,6 +21,7 @@ export function MetadataModal({
   const [imgDims, setImgDims] = useState<{ w: number; h: number } | null>(null);
   const [pdfInfo, setPdfInfo] = useState<{
     pages: number;
+    encrypted: boolean;
     title?: string;
     author?: string;
     creator?: string;
@@ -48,6 +49,7 @@ export function MetadataModal({
               const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
               setPdfInfo({
                 pages: doc.getPageCount(),
+                encrypted: doc.isEncrypted,
                 title: doc.getTitle() || undefined,
                 author: doc.getAuthor() || undefined,
                 creator: doc.getCreator() || undefined,
@@ -179,6 +181,12 @@ export function MetadataModal({
                     <span className="text-[var(--tray-muted)]">Pages</span>
                     <p className="mt-0.5 font-mono font-medium text-[var(--tray-ink)]">
                       {pdfInfo.pages}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-[var(--tray-muted)]">Encrypted</span>
+                    <p className="mt-0.5 font-mono font-medium text-[var(--tray-ink)]">
+                      {pdfInfo.encrypted ? 'Yes (Locked)' : 'No'}
                     </p>
                   </div>
                   {pdfInfo.title && (

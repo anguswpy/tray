@@ -15,6 +15,7 @@ export interface UrlMeta {
   hostname: string;
   pathname: string;
   protocol: string;
+  siteName?: string;
   title?: string;
   description?: string;
   image?: string;
