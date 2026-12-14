@@ -19,7 +19,6 @@ import {
   MoreHorizontal,
   Pencil,
   Pin,
-  Radio,
   Share2,
   SlidersHorizontal,
   Sparkles,
@@ -49,7 +48,6 @@ export function ItemCard({
   onOpenImageTools,
   onOpenPdfTools,
   onZipFile,
-  onSendNearby,
   onTagClick,
   onToast,
 }: {
@@ -69,7 +67,6 @@ export function ItemCard({
   onOpenImageTools: (item: TrayItem, fileUrl: string) => void;
   onOpenPdfTools: (item: TrayItem, fileUrl: string) => void;
   onZipFile: (item: TrayItem, fileUrl: string) => Promise<void>;
-  onSendNearby: (item: TrayItem, fileUrl: string | null) => void;
   onTagClick: (tag: string) => void;
   onToast: (text: string) => void;
 }) {
@@ -397,22 +394,6 @@ export function ItemCard({
                 }}
                 className="z-50 w-52 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] p-1.5 text-xs shadow-xl"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onSendNearby(
-                      item,
-                      item.kind === 'image' || item.kind === 'pdf' || item.kind === 'file'
-                        ? fileUrl
-                        : null
-                    );
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
-                >
-                  <Radio className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
-                  Send to Nearby
-                </button>
                 {item.kind === 'image' && (
                   <button
                     type="button"
@@ -663,7 +644,7 @@ export function ItemCard({
           )}
 
           {(item.kind === 'pdf' || item.kind === 'file') && (
-            <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 dark:border-zinc-800 dark:bg-zinc-950">
+            <div className="flex flex-col gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800 dark:bg-zinc-950">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-xs font-semibold text-indigo-600 dark:text-indigo-400">
                   {item.kind === 'pdf' ? 'PDF' : 'FILE'}
@@ -677,22 +658,45 @@ export function ItemCard({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenLightbox(
-                    fileUrl,
-                    item.fileName || item.title,
-                    downloadUrl,
-                    item.kind,
-                    item.mimeType
-                  )
-                }
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-              >
-                <Eye className="h-3.5 w-3.5" />
-                Preview
-              </button>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenLightbox(
+                      fileUrl,
+                      item.fileName || item.title,
+                      downloadUrl,
+                      item.kind,
+                      item.mimeType
+                    )
+                  }
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  Preview
+                </button>
+                {item.kind === 'pdf' && (
+                  <>
+                    <a
+                      href={fileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      New tab
+                    </a>
+                    <a
+                      href={downloadUrl}
+                      download={item.fileName || 'document.pdf'}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download
+                    </a>
+                  </>
+                )}
+              </div>
             </div>
           )}
 

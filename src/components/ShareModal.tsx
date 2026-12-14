@@ -12,30 +12,50 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
+import type { NearbyPeer } from '@/lib/nearby';
 import type { ShareExpiryOption, TrayItem } from '@/lib/types';
 import { NearbyPanel } from './NearbyPanel';
+
+export interface ShareModalNearbyProps {
+  identity: NearbyPeer | null;
+  peers: NearbyPeer[];
+  connected: boolean;
+  sendingTo: string | null;
+  transferProgress: number | null;
+  sendToPeer: (
+    peerId: string,
+    payload: {
+      item?: TrayItem;
+      fileUrl?: string | null;
+      file?: File | null;
+      text?: string;
+      title?: string;
+    }
+  ) => Promise<void>;
+  renameDevice?: (newName: string) => Promise<void>;
+}
 
 export function ShareModal({
   open,
   item,
   fileUrl = null,
   initialTab = 'link',
+  initialNearbyText = '',
   mode = 'local',
   onClose,
   onUpdated,
-  onReceiveText,
-  onReceiveFile,
+  nearby,
   onToast,
 }: {
   open: boolean;
   item: TrayItem | null;
   fileUrl?: string | null;
   initialTab?: 'link' | 'nearby';
+  initialNearbyText?: string;
   mode?: 'local' | 'supabase' | 'guest';
   onClose: () => void;
   onUpdated: (updated: TrayItem) => void;
-  onReceiveText: (content: string) => Promise<void>;
-  onReceiveFile: (file: File) => Promise<void>;
+  nearby: ShareModalNearbyProps;
   onToast: (text: string) => void;
 }) {
   const [tab, setTab] = useState<'link' | 'nearby'>(initialTab);
@@ -182,10 +202,15 @@ export function ShareModal({
 
         {tab === 'nearby' ? (
           <NearbyPanel
-            active={open && tab === 'nearby'}
+            identity={nearby.identity}
+            peers={nearby.peers}
+            connected={nearby.connected}
+            sendingTo={nearby.sendingTo}
+            transferProgress={nearby.transferProgress}
             preloadedItem={item ? { item, fileUrl } : null}
-            onReceiveText={onReceiveText}
-            onReceiveFile={onReceiveFile}
+            initialText={initialNearbyText}
+            onSendToPeer={nearby.sendToPeer}
+            onRenameDevice={nearby.renameDevice}
             onToast={onToast}
           />
         ) : (

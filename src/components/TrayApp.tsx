@@ -15,7 +15,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { detectTextKind } from '@/lib/detect';
@@ -30,6 +30,7 @@ import {
   resetGuestToExamples,
   updateGuestItem,
 } from '@/lib/guest-store';
+import { useNearby } from '@/hooks/useNearby';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { extractTableMarkdownFromClipboard } from '@/lib/table-paste';
 import type { ItemKind, TrayItem } from '@/lib/types';
@@ -182,7 +183,11 @@ export function TrayApp({
   }, [mode, refreshItems]);
 
   const handleCreateText = useCallback(
-    async (content: string, tags: string[] = []) => {
+    async (
+      content: string,
+      tags: string[] = [],
+      options?: { pinned?: boolean; openShare?: boolean }
+    ) => {
       if (mode === 'guest') {
         let enrichedMeta = null;
         const detected = detectTextKind(content);
@@ -201,10 +206,17 @@ export function TrayApp({
             // fallback to base meta
           }
         }
-        const item = await createGuestTextItem(content, tags, enrichedMeta);
+        let item = await createGuestTextItem(content, tags, enrichedMeta);
+        if (options?.pinned) {
+          await updateGuestItem(item.id, { pinned: true });
+          item = { ...item, pinned: true };
+        }
         setItems((prev) => [item, ...prev]);
         notifyGuestSync();
-        pushToast('Saved to Tray');
+        pushToast(options?.pinned ? 'Pinned to Tray' : 'Saved to Tray');
+        if (options?.openShare) {
+          setShareModal({ open: true, item, fileUrl: null, tab: 'link' });
+        }
         return;
       }
 
@@ -218,8 +230,20 @@ export function TrayApp({
         return;
       }
       const data = await res.json();
-      setItems((prev) => [data.item, ...prev.filter((i) => i.id !== data.item.id)]);
-      pushToast('Saved to Tray');
+      let created: TrayItem = data.item;
+      if (options?.pinned) {
+        await fetch(`/api/items/${created.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pinned: true }),
+        });
+        created = { ...created, pinned: true };
+      }
+      setItems((prev) => [created, ...prev.filter((i) => i.id !== created.id)]);
+      pushToast(options?.pinned ? 'Pinned to Tray' : 'Saved to Tray');
+      if (options?.openShare) {
+        setShareModal({ open: true, item: created, fileUrl: null, tab: 'link' });
+      }
     },
     [pushToast]
   );
@@ -612,6 +636,17 @@ export function TrayApp({
     { id: 'file', label: 'Files', icon: <FileText className="h-3.5 w-3.5" /> },
   ];
 
+  const nearby = useNearby({
+    onReceiveText: async (_title, text) => {
+      await handleCreateText(text);
+    },
+    onReceiveFile: async (file) => {
+      await handleUploadFiles([file]);
+    },
+    onToast: (t) => pushToast(t),
+  });
+
+  const [draftNearbyText, setDraftNearbyText] = useState('');
   const hasFilters = onlyPublic || kindFilter !== 'all' || activeTag !== null;
 
   return (
@@ -619,7 +654,7 @@ export function TrayApp({
     <div className="min-h-screen overflow-x-hidden">
       {/* Centered Studio Header */}
       <header className="sticky top-0 z-30 border-b border-[var(--tray-border)] bg-[var(--tray-bg)]/85 px-4 py-3 backdrop-blur-md sm:px-6">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2.5 sm:flex-nowrap sm:gap-3">
           <button
             type="button"
             onClick={() => {
@@ -629,7 +664,7 @@ export function TrayApp({
               setActiveTag(null);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="flex shrink-0 items-center gap-2.5 rounded-lg transition hover:opacity-80"
+            className="order-1 flex shrink-0 items-center gap-2.5 rounded-lg transition hover:opacity-80"
           >
             <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--tray-ink)] text-[var(--tray-bg)] shadow-xs">
               <Inbox className="h-4 w-4" />
@@ -640,7 +675,7 @@ export function TrayApp({
             </span>
           </button>
 
-          <div className="relative flex-1">
+          <div className="relative order-3 w-full sm:order-2 sm:w-auto sm:flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--tray-muted)]" />
             <input
               ref={searchRef}
@@ -661,37 +696,45 @@ export function TrayApp({
             )}
           </div>
 
-          {mode === 'guest' && (
-            <Link
-              href="/login"
-              className="inline-flex h-9 shrink-0 items-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] px-3 text-xs font-medium text-[var(--tray-ink)] transition hover:border-[var(--tray-accent)] hover:text-[var(--tray-accent)] sm:h-8"
+          <div className="order-2 flex shrink-0 items-center gap-2 sm:order-3">
+            {mode === 'guest' && (
+              <Link
+                href="/login"
+                className="inline-flex h-9 shrink-0 items-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] px-3 text-xs font-medium text-[var(--tray-ink)] transition hover:border-[var(--tray-accent)] hover:text-[var(--tray-accent)] sm:h-8"
+              >
+                Sign in
+              </Link>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setDraftNearbyText('');
+                setShareModal({ open: true, item: null, fileUrl: null, tab: 'nearby' });
+              }}
+              aria-label="Nearby Drop"
+              title="Nearby Drop (AirDrop)"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] px-2.5 text-xs font-medium text-[var(--tray-ink)] transition active:scale-95 hover:border-[var(--tray-accent)] hover:text-[var(--tray-accent)] sm:h-8"
             >
-              Sign in
-            </Link>
-          )}
+              <Radio className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
+              <span className="hidden sm:inline">Nearby</span>
+              {nearby.peers.length > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  {nearby.peers.length}
+                </span>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShareModal({ open: true, item: null, fileUrl: null, tab: 'nearby' });
-            }}
-            aria-label="Nearby Drop"
-            title="Nearby Drop (AirDrop)"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] px-2.5 text-xs font-medium text-[var(--tray-ink)] transition active:scale-95 hover:border-[var(--tray-accent)] hover:text-[var(--tray-accent)] sm:h-8"
-          >
-            <Radio className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
-            <span className="hidden sm:inline">Nearby</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Settings"
-            title="Settings"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] transition active:scale-95 hover:bg-[var(--tray-surface-2)] hover:text-[var(--tray-ink)] sm:h-8 sm:w-8"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Settings"
+              title="Settings"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] transition active:scale-95 hover:bg-[var(--tray-surface-2)] hover:text-[var(--tray-ink)] sm:h-8 sm:w-8"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -727,77 +770,48 @@ export function TrayApp({
           inputRef={composerRef}
           onCreateText={handleCreateText}
           onUploadFiles={handleUploadFiles}
+          onSendNearbyText={(text) => {
+            setDraftNearbyText(text);
+            setShareModal({ open: true, item: null, fileUrl: null, tab: 'nearby' });
+          }}
           onToast={(t) => pushToast(t, 'info')}
         />
-
-        {showArchive && (
-          <div className="flex items-center justify-between rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] px-4 py-2 text-xs">
-            <span className="font-medium text-[var(--tray-ink)]">
-              Viewing Archive
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowArchive(false)}
-              className="font-medium text-[var(--tray-accent)] hover:underline"
-            >
-              Back to Tray
-            </button>
-          </div>
-        )}
 
         {/* Inline Filter Strip: Format Filters (left) + Public Visibility Toggle (right) */}
         <div className="space-y-2">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <LayoutGroup id="tray-format-filters">
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                <button
-                  type="button"
-                  onClick={() => setKindFilter('all')}
-                  className={`relative shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.97] sm:py-1 ${
-                    kindFilter === 'all'
-                      ? 'border-transparent text-[var(--tray-bg)]'
-                      : 'border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
-                  }`}
-                >
-                  {kindFilter === 'all' && (
-                    <motion.span
-                      layoutId="tray-format-pill"
-                      transition={{ type: 'spring', stiffness: 500, damping: 40, mass: 0.7 }}
-                      className="absolute inset-0 rounded-full bg-[var(--tray-ink)]"
-                    />
-                  )}
-                  <span className="relative z-10">All</span>
-                </button>
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setKindFilter('all')}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 active:scale-[0.97] sm:py-1 ${
+                  kindFilter === 'all'
+                    ? 'border-transparent bg-[var(--tray-ink)] text-[var(--tray-bg)] shadow-xs'
+                    : 'border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+                }`}
+              >
+                All
+              </button>
 
-                {typeFilters.map((f) => {
-                  const active = kindFilter === f.id;
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setKindFilter(active ? 'all' : f.id)}
-                      className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.97] sm:py-1 ${
-                        active
-                          ? 'border-transparent text-[var(--tray-bg)]'
-                          : 'border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="tray-format-pill"
-                          transition={{ type: 'spring', stiffness: 500, damping: 40, mass: 0.7 }}
-                          className="absolute inset-0 rounded-full bg-[var(--tray-ink)]"
-                        />
-                      )}
-                      <span className="relative z-10 inline-flex items-center gap-1.5">
-                        {f.icon}
-                        {f.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </LayoutGroup>
+              {typeFilters.map((f) => {
+                const active = kindFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setKindFilter(active ? 'all' : f.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150 active:scale-[0.97] sm:py-1 ${
+                      active
+                        ? 'border-transparent bg-[var(--tray-ink)] text-[var(--tray-bg)] shadow-xs'
+                        : 'border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+                    }`}
+                  >
+                    {f.icon}
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
 
             <div className="flex items-center gap-1.5 self-start sm:self-auto">
               <button
@@ -908,15 +922,14 @@ export function TrayApp({
           </div>
         ) : (
           <div className="space-y-3">
-            <AnimatePresence mode="popLayout" initial={false}>
+            <AnimatePresence initial={false}>
               {visibleItems.map((item) => (
                 <motion.div
                   key={item.id}
-                  layout="position"
-                  initial={{ opacity: 0, y: 8, scale: 0.985 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.97 }}
-                  transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
                 >
                   <ItemCard
                     item={item}
@@ -933,9 +946,6 @@ export function TrayApp({
                     onOpenImageTools={(it, url) => setImageToolsTarget({ item: it, fileUrl: url })}
                     onOpenPdfTools={(it, url) => setPdfToolsTarget({ item: it, fileUrl: url })}
                     onZipFile={handleZipFile}
-                    onSendNearby={(it, url) =>
-                      setShareModal({ open: true, item: it, fileUrl: url, tab: 'nearby' })
-                    }
                     onTagClick={(tag) => setActiveTag(tag)}
                     onToast={(t) => pushToast(t)}
                   />
@@ -980,15 +990,18 @@ export function TrayApp({
         item={shareModal.item}
         fileUrl={shareModal.fileUrl}
         initialTab={shareModal.tab}
+        initialNearbyText={draftNearbyText}
         mode={mode}
-        onClose={() => setShareModal((s) => ({ ...s, open: false }))}
+        onClose={() => {
+          setDraftNearbyText('');
+          setShareModal((s) => ({ ...s, open: false }));
+        }}
         onUpdated={(updated) => {
           setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
           setShareModal((s) => ({ ...s, item: updated }));
         }}
-        onReceiveText={(content) => handleCreateText(content)}
-        onReceiveFile={(file) => handleUploadFiles([file])}
         onToast={(t) => pushToast(t)}
+        nearby={nearby}
       />
 
       <SettingsModal
@@ -1035,6 +1048,50 @@ export function TrayApp({
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
+
+      <AnimatePresence>
+        {nearby.incomingOffer && (
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.96 }}
+            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+            className="fixed inset-x-4 bottom-4 z-50 rounded-2xl border border-[var(--tray-border)] bg-[var(--tray-surface)] p-4 shadow-2xl sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-80"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--tray-accent)]/15 text-[var(--tray-accent)]">
+                <Radio className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-[var(--tray-ink)]">
+                  Nearby Drop from {nearby.incomingOffer.fromName}
+                </p>
+                <p className="mt-0.5 truncate text-xs text-[var(--tray-muted)]">
+                  {nearby.incomingOffer.kind === 'file'
+                    ? nearby.incomingOffer.fileName || 'File'
+                    : nearby.incomingOffer.title || 'Note'}
+                </p>
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => nearby.acceptIncoming()}
+                    className="rounded-lg bg-[var(--tray-accent)] px-3 py-1.5 text-xs font-medium text-[var(--tray-accent-fg)] hover:bg-[var(--tray-accent-hover)]"
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nearby.declineIncoming()}
+                    className="rounded-lg border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-1.5 text-xs font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
     </MotionConfig>
   );

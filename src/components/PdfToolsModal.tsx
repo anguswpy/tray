@@ -43,6 +43,7 @@ export function PdfToolsModal({
   const [pages, setPages] = useState<PageEntry[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [overIdx, setOverIdx] = useState<number | null>(null);
   const [mergeFiles, setMergeFiles] = useState<File[]>([]);
   const [addPageNumbers, setAddPageNumbers] = useState(false);
   const [compressStreams, setCompressStreams] = useState(true);
@@ -149,16 +150,24 @@ export function PdfToolsModal({
     };
   }, [item, fileUrl, loadPdfWithOptionalPassword, onToast]);
 
-  const handleDropPage = (targetIdx: number) => {
-    if (dragIdx === null || dragIdx === targetIdx) return;
+  const handleDropPage = (targetIdx: number, e?: React.DragEvent) => {
+    const rawFrom = e?.dataTransfer?.getData('text/plain');
+    const fromIdx =
+      dragIdx !== null ? dragIdx : rawFrom !== undefined && rawFrom !== '' ? Number(rawFrom) : null;
+    if (fromIdx === null || Number.isNaN(fromIdx) || fromIdx === targetIdx) {
+      setDragIdx(null);
+      setOverIdx(null);
+      return;
+    }
     setPages((prev) => {
       const next = [...prev];
-      const [moved] = next.splice(dragIdx, 1);
+      const [moved] = next.splice(fromIdx, 1);
       next.splice(targetIdx, 0, moved);
       return next;
     });
     setSelectedIdx(targetIdx);
     setDragIdx(null);
+    setOverIdx(null);
   };
 
   const buildPdf = async (): Promise<File | null> => {
@@ -392,20 +401,51 @@ export function PdfToolsModal({
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                    {pages.map((p, idx) => (
+                    {pages.map((p, idx) => {
+                      const isDropTarget =
+                        overIdx === idx && dragIdx !== null && dragIdx !== idx;
+                      const isDragging = dragIdx === idx;
+                      return (
                       <div
                         key={p.id}
                         draggable
-                        onDragStart={() => setDragIdx(idx)}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={() => handleDropPage(idx)}
+                        onDragStart={(e) => {
+                          setDragIdx(idx);
+                          e.dataTransfer.setData('text/plain', String(idx));
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (overIdx !== idx) setOverIdx(idx);
+                        }}
+                        onDragLeave={() => {
+                          if (overIdx === idx) setOverIdx(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleDropPage(idx, e);
+                        }}
+                        onDragEnd={() => {
+                          setDragIdx(null);
+                          setOverIdx(null);
+                        }}
                         onClick={() => setSelectedIdx(idx)}
                         className={`group relative cursor-grab rounded-xl border p-2 transition active:cursor-grabbing ${
-                          selectedIdx === idx
+                          isDropTarget
+                            ? 'border-[var(--tray-accent)] bg-[var(--tray-accent)]/10 ring-2 ring-[var(--tray-accent)] scale-[1.02]'
+                            : selectedIdx === idx
                             ? 'border-[var(--tray-accent)] bg-[var(--tray-surface)] shadow-sm'
                             : 'border-[var(--tray-border)] bg-[var(--tray-surface)] hover:border-[var(--tray-border-hover)]'
-                        } ${!p.included ? 'opacity-45' : ''}`}
+                        } ${isDragging ? 'opacity-40 scale-95' : !p.included ? 'opacity-45' : ''}`}
                       >
+                        {isDropTarget && (
+                          <div className="pointer-events-none absolute -top-2.5 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--tray-accent)] px-2 py-0.5 text-[10px] font-semibold text-[var(--tray-accent-fg)] shadow">
+                            Move to #{idx + 1}
+                          </div>
+                        )}
                         <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--tray-muted)]">
                           <span className="inline-flex items-center gap-1 font-mono">
                             <GripVertical className="h-3 w-3" />
@@ -450,8 +490,9 @@ export function PdfToolsModal({
                             <img
                               src={p.thumbUrl}
                               alt={`Page ${p.sourceIndex + 1}`}
+                              draggable={false}
                               style={{ transform: `rotate(${p.rotate}deg)` }}
-                              className="max-h-full max-w-full object-contain transition-transform"
+                              className="max-h-full max-w-full select-none object-contain transition-transform"
                             />
                           ) : (
                             <span className="font-mono text-xs text-zinc-400">
@@ -460,7 +501,8 @@ export function PdfToolsModal({
                           )}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 

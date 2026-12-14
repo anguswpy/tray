@@ -1,455 +1,175 @@
 'use client';
 
-import { Check, Laptop, Paperclip, Radio, Send, Smartphone } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Laptop, Paperclip, Pencil, Radio, Send, Smartphone, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { formatBytes } from '@/lib/detect';
-import {
-  getOrCreateDeviceIdentity,
-  type IncomingNearbyOffer,
-  type NearbyPeer,
-} from '@/lib/nearby';
-import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import type { NearbyPeer } from '@/lib/nearby';
 import type { TrayItem } from '@/lib/types';
 
 export function NearbyPanel({
-  active,
+  identity,
+  peers,
+  connected,
+  sendingTo,
+  transferProgress,
   preloadedItem,
-  onReceiveText,
-  onReceiveFile,
+  initialText = '',
+  onSendToPeer,
+  onRenameDevice,
   onToast,
 }: {
-  active: boolean;
+  identity: NearbyPeer | null;
+  peers: NearbyPeer[];
+  connected: boolean;
+  sendingTo: string | null;
+  transferProgress: number | null;
   preloadedItem: { item: TrayItem; fileUrl: string | null } | null;
-  onReceiveText: (content: string) => Promise<void>;
-  onReceiveFile: (file: File) => Promise<void>;
+  initialText?: string;
+  onSendToPeer: (
+    peerId: string,
+    payload: {
+      item?: TrayItem;
+      fileUrl?: string | null;
+      file?: File | null;
+      text?: string;
+      title?: string;
+    }
+  ) => Promise<void>;
+  onRenameDevice?: (newName: string) => Promise<void>;
   onToast: (text: string) => void;
 }) {
-  const [identity, setIdentity] = useState<NearbyPeer>({
-    id: '',
-    name: 'Device',
-    device: 'Desktop',
-  });
-  const [room, setRoom] = useState('nearby');
-  const [peers, setPeers] = useState<NearbyPeer[]>([]);
-  const [incoming, setIncoming] = useState<IncomingNearbyOffer | null>(null);
-  const [statusText, setStatusText] = useState<string | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [quickText, setQuickText] = useState('');
+  const [quickText, setQuickText] = useState(initialText);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-
-  const incomingRef = useRef<IncomingNearbyOffer | null>(null);
-  const pcRef = useRef<RTCPeerConnection | null>(null);
-  const pendingSendRef = useRef<{
-    to: string;
-    file?: File;
-    text?: string;
-  } | null>(null);
-  const sbChannelRef = useRef<ReturnType<ReturnType<typeof createSupabaseBrowserClient>['channel']> | null>(null);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
 
   useEffect(() => {
-    setIdentity(getOrCreateDeviceIdentity());
-  }, []);
+    if (initialText) setQuickText(initialText);
+  }, [initialText]);
 
-  useEffect(() => {
-    incomingRef.current = incoming;
-  }, [incoming]);
-
-  const useSupabase = Boolean(
-    typeof window !== 'undefined' &&
-      process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  );
-
-  const sendSignal = useCallback(
-    async (to: string, signalType: string, payload: unknown) => {
-      const msg = {
-        from: identity.id,
-        fromName: identity.name,
-        to,
-        signalType,
-        payload,
-      };
-      if (useSupabase && sbChannelRef.current) {
-        await sbChannelRef.current.send({
-          type: 'broadcast',
-          event: 'signal',
-          payload: msg,
+  const handleSend = async (peerId: string) => {
+    try {
+      if (preloadedItem) {
+        await onSendToPeer(peerId, {
+          item: preloadedItem.item,
+          fileUrl: preloadedItem.fileUrl,
         });
         return;
       }
-      await fetch('/api/nearby', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          room: room.trim() || 'nearby',
-          ...msg,
-        }),
-      });
-    },
-    [useSupabase, room, identity.id, identity.name]
-  );
-
-  const handleSignal = useCallback(
-    async (msg: {
-      signalType: string;
-      from: string;
-      fromName?: string;
-      to?: string;
-      payload?: Record<string, unknown>;
-    }) => {
-      if (msg.to && msg.to !== identity.id) return;
-      if (msg.from === identity.id) return;
-      const { signalType, from, fromName, payload } = msg;
-
-      if (signalType === 'offer-meta') {
-        const offer: IncomingNearbyOffer = {
-          fromId: from,
-          fromName: fromName || 'Nearby Device',
-          kind: (payload?.kind as 'text' | 'file') || 'text',
-          title: (payload?.title as string | null) ?? null,
-          fileName: (payload?.fileName as string | null) ?? null,
-          fileSize: (payload?.fileSize as number | null) ?? null,
-          mimeType: (payload?.mimeType as string | null) ?? null,
-        };
-        setIncoming(offer);
-      } else if (signalType === 'decline') {
-        setStatusText(`${fromName || 'Recipient'} declined`);
-        pendingSendRef.current = null;
-      } else if (signalType === 'accept') {
-        const pending = pendingSendRef.current;
-        if (!pending || pending.to !== from) return;
-        if (pending.text !== undefined) {
-          await sendSignal(from, 'text-relay', { text: pending.text });
-          setStatusText('Sent!');
-          onToast('Sent to Nearby device');
-          pendingSendRef.current = null;
-          return;
-        }
-        if (pending.file) {
-          setStatusText(`Sending ${pending.file.name}...`);
-          const pc = new RTCPeerConnection({
-            iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-          });
-          pcRef.current = pc;
-          const dc = pc.createDataChannel('tray-file');
-          dc.binaryType = 'arraybuffer';
-          dc.onopen = async () => {
-            const buf = await pending.file!.arrayBuffer();
-            const chunkSize = 16384;
-            for (let offset = 0; offset < buf.byteLength; offset += chunkSize) {
-              while (dc.bufferedAmount > 262144) {
-                await new Promise((r) => setTimeout(r, 20));
-              }
-              dc.send(buf.slice(offset, offset + chunkSize));
-              setProgress(
-                Math.min(100, Math.round(((offset + chunkSize) / buf.byteLength) * 100))
-              );
-            }
-            dc.send(JSON.stringify({ __trayDone: true }));
-            setStatusText('Sent!');
-            setProgress(null);
-            onToast(`Sent ${pending.file!.name}`);
-            pendingSendRef.current = null;
-          };
-          pc.onicecandidate = (ev) => {
-            if (ev.candidate) sendSignal(from, 'ice', ev.candidate);
-          };
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          await sendSignal(from, 'rtc-offer', offer);
-        }
-      } else if (signalType === 'text-relay') {
-        const text = payload?.text as string | undefined;
-        if (text) {
-          await onReceiveText(text);
-          onToast(`Received note from ${fromName || 'Nearby'}`);
-          setIncoming(null);
-          setStatusText(null);
-        }
-      } else if (signalType === 'rtc-offer') {
-        const pc = new RTCPeerConnection({
-          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-        });
-        pcRef.current = pc;
-        pc.onicecandidate = (ev) => {
-          if (ev.candidate) sendSignal(from, 'ice', ev.candidate);
-        };
-        pc.ondatachannel = (ev) => {
-          const dc = ev.channel;
-          dc.binaryType = 'arraybuffer';
-          const chunks: ArrayBuffer[] = [];
-          dc.onmessage = async (m) => {
-            if (typeof m.data === 'string') {
-              try {
-                const parsed = JSON.parse(m.data);
-                const cur = incomingRef.current;
-                if (parsed.__trayDone && cur) {
-                  const blob = new Blob(chunks, {
-                    type: cur.mimeType || 'application/octet-stream',
-                  });
-                  const file = new File([blob], cur.fileName || 'nearby-file', {
-                    type: cur.mimeType || 'application/octet-stream',
-                  });
-                  await onReceiveFile(file);
-                  onToast(`Received ${file.name}`);
-                  setIncoming(null);
-                  setProgress(null);
-                  setStatusText(null);
-                  pc.close();
-                }
-              } catch {
-                // ignore
-              }
-            } else {
-              chunks.push(m.data);
-            }
-          };
-        };
-        await pc.setRemoteDescription(payload as unknown as RTCSessionDescriptionInit);
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        await sendSignal(from, 'rtc-answer', answer);
-      } else if (signalType === 'rtc-answer') {
-        await pcRef.current?.setRemoteDescription(
-          payload as unknown as RTCSessionDescriptionInit
-        );
-      } else if (signalType === 'ice') {
-        await pcRef.current
-          ?.addIceCandidate(payload as unknown as RTCIceCandidateInit)
-          .catch(() => {});
-      }
-    },
-    [identity.id, sendSignal, onReceiveText, onReceiveFile, onToast]
-  );
-
-  useEffect(() => {
-    if (!active || !identity.id) return;
-    const cleanRoom = room.trim() || 'nearby';
-
-    if (useSupabase) {
-      const supabase = createSupabaseBrowserClient();
-      const channel = supabase.channel(`tray-nearby:${cleanRoom}`, {
-        config: { presence: { key: identity.id } },
-      });
-      sbChannelRef.current = channel;
-
-      channel
-        .on('presence', { event: 'sync' }, () => {
-          const state = channel.presenceState<NearbyPeer>();
-          const list: NearbyPeer[] = [];
-          for (const key of Object.keys(state)) {
-            if (key === identity.id) continue;
-            const first = state[key]?.[0];
-            if (first) list.push(first);
-          }
-          setPeers(list);
-        })
-        .on('broadcast', { event: 'signal' }, ({ payload }) => {
-          if (payload) handleSignal(payload);
-        })
-        .subscribe(async (status) => {
-          if (status === 'SUBSCRIBED') {
-            await channel.track({
-              id: identity.id,
-              name: identity.name,
-              device: identity.device,
-            });
-          }
-        });
-
-      return () => {
-        sbChannelRef.current = null;
-        supabase.removeChannel(channel);
-        pcRef.current?.close();
-      };
-    }
-
-    const url = `/api/nearby?room=${encodeURIComponent(cleanRoom)}&peerId=${encodeURIComponent(
-      identity.id
-    )}&name=${encodeURIComponent(identity.name)}&device=${encodeURIComponent(
-      identity.device
-    )}`;
-    const es = new EventSource(url);
-
-    es.addEventListener('peers', (e) => {
-      try {
-        const data = JSON.parse((e as MessageEvent).data);
-        setPeers((data.peers as NearbyPeer[]).filter((p) => p.id !== identity.id));
-      } catch {
-        // ignore
-      }
-    });
-
-    es.addEventListener('signal', (e) => {
-      try {
-        handleSignal(JSON.parse((e as MessageEvent).data));
-      } catch {
-        // ignore
-      }
-    });
-
-    return () => {
-      es.close();
-      pcRef.current?.close();
-    };
-  }, [active, useSupabase, room, identity.id, identity.name, identity.device, handleSignal]);
-
-  const handleSendToPeer = async (peer: NearbyPeer) => {
-    setStatusText(`Waiting for ${peer.name} to accept...`);
-    if (preloadedItem) {
-      const { item, fileUrl } = preloadedItem;
-      if (fileUrl && (item.kind === 'image' || item.kind === 'pdf' || item.kind === 'file')) {
-        const res = await fetch(fileUrl);
-        const blob = await res.blob();
-        const file = new File([blob], item.fileName || 'tray-file', {
-          type: item.mimeType || 'application/octet-stream',
-        });
-        pendingSendRef.current = { to: peer.id, file };
-        await sendSignal(peer.id, 'offer-meta', {
-          kind: 'file',
-          title: item.title,
-          fileName: file.name,
-          fileSize: file.size,
-          mimeType: file.type,
-        });
+      if (selectedFile) {
+        await onSendToPeer(peerId, { file: selectedFile });
+        setSelectedFile(null);
         return;
       }
-      const text = item.url || item.content || item.title || '';
-      pendingSendRef.current = { to: peer.id, text };
-      await sendSignal(peer.id, 'offer-meta', {
-        kind: 'text',
-        title: item.title || text.slice(0, 60),
-        fileName: null,
-        fileSize: null,
-        mimeType: null,
-      });
-      return;
+      if (quickText.trim()) {
+        await onSendToPeer(peerId, {
+          text: quickText.trim(),
+          title: 'Nearby Note',
+        });
+        setQuickText('');
+        return;
+      }
+      onToast('Enter text or attach a file first');
+    } catch {
+      onToast('Failed to send');
     }
-
-    if (selectedFile) {
-      pendingSendRef.current = { to: peer.id, file: selectedFile };
-      await sendSignal(peer.id, 'offer-meta', {
-        kind: 'file',
-        title: selectedFile.name,
-        fileName: selectedFile.name,
-        fileSize: selectedFile.size,
-        mimeType: selectedFile.type,
-      });
-      return;
-    }
-
-    if (quickText.trim()) {
-      pendingSendRef.current = { to: peer.id, text: quickText };
-      await sendSignal(peer.id, 'offer-meta', {
-        kind: 'text',
-        title: quickText.slice(0, 60),
-        fileName: null,
-        fileSize: null,
-        mimeType: null,
-      });
-      return;
-    }
-
-    setStatusText('Enter a note or pick a file below first');
   };
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2 text-xs">
-        <div className="rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] p-2.5">
-          <span className="text-[11px] text-[var(--tray-muted)]">This device</span>
-          <p className="mt-0.5 truncate font-medium text-[var(--tray-ink)]">{identity.name}</p>
-        </div>
-        <div className="rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] p-2.5">
-          <span className="text-[11px] text-[var(--tray-muted)]">Room / Pair code</span>
-          <input
-            type="text"
-            value={room}
-            onChange={(e) => setRoom(e.target.value)}
-            placeholder="nearby"
-            className="mt-0.5 w-full bg-transparent font-mono font-medium text-[var(--tray-ink)] focus:outline-none"
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3.5 py-2.5 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              connected ? 'bg-emerald-500' : 'bg-amber-500'
+            }`}
           />
-        </div>
-      </div>
-
-      {incoming && (
-        <div className="rounded-xl border border-[var(--tray-accent)] bg-[var(--tray-bg)] p-3.5 text-xs">
-          <p className="font-medium text-[var(--tray-ink)]">
-            {incoming.fromName} wants to send{' '}
-            {incoming.fileName || incoming.title || 'an item'}
-            {incoming.fileSize ? ` (${formatBytes(incoming.fileSize)})` : ''}
-          </p>
-          <div className="mt-2.5 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                await sendSignal(incoming.fromId, 'decline', {});
-                setIncoming(null);
+          {editingName ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await onRenameDevice?.(nameDraft);
+                setEditingName(false);
               }}
-              className="rounded-lg border border-[var(--tray-border)] px-3 py-1 text-[var(--tray-muted)] hover:text-[var(--tray-ink)]"
+              className="flex min-w-0 flex-1 items-center gap-1"
             >
-              Decline
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                await sendSignal(incoming.fromId, 'accept', {});
-                setStatusText('Receiving...');
-              }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--tray-accent)] px-3 py-1 font-medium text-[var(--tray-accent-fg)]"
-            >
-              <Check className="h-3.5 w-3.5" />
-              Accept
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div>
-        <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--tray-muted)]">
-          <Radio className="h-3.5 w-3.5 animate-pulse text-[var(--tray-accent)]" />
-          Nearby devices ({peers.length})
-        </p>
-        {peers.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--tray-border)] bg-[var(--tray-bg)] p-4 text-center text-xs text-[var(--tray-muted)]">
-            Open Tray → Nearby on another tab or device with the same room/pair code to drop
-            files &amp; notes directly.
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {peers.map((peer) => (
+              <input
+                type="text"
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                placeholder="Device name (empty to reset)"
+                autoFocus
+                className="min-w-0 flex-1 rounded-md border border-[var(--tray-border)] bg-[var(--tray-surface)] px-2 py-0.5 text-xs text-[var(--tray-ink)] focus:border-[var(--tray-accent)] focus:outline-none"
+              />
               <button
-                key={peer.id}
-                type="button"
-                onClick={() => handleSendToPeer(peer)}
-                className="inline-flex items-center gap-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs font-medium text-[var(--tray-ink)] transition hover:border-[var(--tray-accent)]"
+                type="submit"
+                className="rounded p-1 text-emerald-600 hover:bg-[var(--tray-surface-2)]"
+                aria-label="Save device name"
               >
-                {peer.device === 'iPhone' || peer.device === 'Android' ? (
-                  <Smartphone className="h-4 w-4 text-[var(--tray-accent)]" />
-                ) : (
-                  <Laptop className="h-4 w-4 text-[var(--tray-accent)]" />
-                )}
-                <span>{peer.name}</span>
-                <Send className="h-3 w-3 text-[var(--tray-muted)]" />
+                <Check className="h-3.5 w-3.5" />
               </button>
-            ))}
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={() => setEditingName(false)}
+                className="rounded p-1 text-[var(--tray-muted)] hover:bg-[var(--tray-surface-2)]"
+                aria-label="Cancel"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </form>
+          ) : (
+            <>
+              <span className="truncate font-medium text-[var(--tray-ink)]">
+                {identity ? identity.name : 'Connecting...'}
+              </span>
+              {identity && onRenameDevice && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNameDraft(identity.name);
+                    setEditingName(true);
+                  }}
+                  title="Rename device"
+                  className="rounded p-0.5 text-[var(--tray-muted)] hover:bg-[var(--tray-surface-2)] hover:text-[var(--tray-ink)]"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        <span className="shrink-0 text-[11px] text-[var(--tray-muted)]">
+          {connected ? 'Discoverable' : 'Connecting'}
+        </span>
       </div>
 
-      {!preloadedItem ? (
-        <div className="space-y-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] p-3 text-xs">
+      {preloadedItem ? (
+        <div className="rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3.5 py-2.5 text-xs">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--tray-muted)]">
+            Ready to send
+          </p>
+          <p className="mt-1 truncate font-medium text-[var(--tray-ink)]">
+            {preloadedItem.item.fileName || preloadedItem.item.title || 'Tray item'}
+          </p>
+          {preloadedItem.item.fileSize ? (
+            <p className="text-[11px] text-[var(--tray-muted)]">
+              {formatBytes(preloadedItem.item.fileSize)}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <div className="space-y-2">
           <textarea
-            rows={2}
             value={quickText}
             onChange={(e) => setQuickText(e.target.value)}
-            placeholder="Type a quick note to send, or pick a file..."
-            className="w-full resize-none bg-transparent text-[var(--tray-ink)] placeholder:text-[var(--tray-muted)] focus:outline-none"
+            rows={2}
+            placeholder="Type a quick note or link to send..."
+            className="w-full resize-none rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs text-[var(--tray-ink)] placeholder:text-[var(--tray-muted)] focus:border-[var(--tray-accent)] focus:outline-none"
           />
           <div className="flex items-center justify-between">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[var(--tray-muted)] hover:text-[var(--tray-ink)]">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--tray-border)] bg-[var(--tray-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]">
               <Paperclip className="h-3.5 w-3.5" />
-              {selectedFile ? selectedFile.name : 'Choose file'}
+              {selectedFile ? selectedFile.name : 'Attach file'}
               <input
                 type="file"
                 className="hidden"
@@ -467,23 +187,63 @@ export function NearbyPanel({
             )}
           </div>
         </div>
-      ) : (
-        <div className="rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs text-[var(--tray-ink)]">
-          Ready to send:{' '}
-          <strong>
-            {preloadedItem.item.fileName ||
-              preloadedItem.item.title ||
-              preloadedItem.item.content?.slice(0, 40)}
-          </strong>
-        </div>
       )}
 
-      {(statusText || progress !== null) && (
-        <div className="text-center font-mono text-[11px] text-[var(--tray-muted)]">
-          {statusText}
-          {progress !== null ? ` (${progress}%)` : ''}
-        </div>
-      )}
+      <div className="space-y-2">
+        <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--tray-muted)]">
+          Nearby Devices ({peers.length})
+        </p>
+        {peers.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--tray-border)] px-4 py-6 text-center text-xs text-[var(--tray-muted)]">
+            <Radio className="mx-auto mb-2 h-5 w-5 opacity-60" />
+            Open Tray on another device or tab to see it here.
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {peers.map((peer) => {
+              const isSending = sendingTo === peer.id;
+              return (
+                <div
+                  key={peer.id}
+                  className="flex items-center justify-between rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2.5"
+                >
+                  <div className="flex items-center gap-2.5">
+                    {peer.device === 'Mobile' ? (
+                      <Smartphone className="h-4 w-4 text-[var(--tray-accent)]" />
+                    ) : (
+                      <Laptop className="h-4 w-4 text-[var(--tray-accent)]" />
+                    )}
+                    <div>
+                      <p className="text-xs font-medium text-[var(--tray-ink)]">
+                        {peer.name}
+                      </p>
+                      <p className="text-[11px] text-[var(--tray-muted)]">
+                        {peer.device}
+                        {peers.filter((p) => p.name === peer.name).length > 1
+                          ? ` · #${peer.id.slice(0, 4)}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(sendingTo)}
+                    onClick={() => handleSend(peer.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--tray-accent)] px-3 py-1.5 text-xs font-medium text-[var(--tray-accent-fg)] hover:bg-[var(--tray-accent-hover)] disabled:opacity-50"
+                  >
+                    <Send className="h-3 w-3" />
+                    {isSending
+                      ? transferProgress !== null
+                        ? `${transferProgress}%`
+                        : 'Waiting...'
+                      : 'Send'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { ClipboardPaste, Paperclip, Send, X } from 'lucide-react';
+import { ClipboardPaste, Paperclip, Pin, Radio, Send, Share2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { detectTextKind } from '@/lib/detect';
 import { extractTableMarkdownFromClipboard } from '@/lib/table-paste';
@@ -9,16 +9,23 @@ export function Composer({
   inputRef,
   onCreateText,
   onUploadFiles,
+  onSendNearbyText,
   onToast,
 }: {
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
-  onCreateText: (content: string, tags: string[]) => Promise<void>;
+  onCreateText: (
+    content: string,
+    tags: string[],
+    options?: { pinned?: boolean; openShare?: boolean }
+  ) => Promise<void>;
   onUploadFiles: (files: File[], tags: string[]) => Promise<void>;
+  onSendNearbyText?: (text: string) => void;
   onToast: (text: string) => void;
 }) {
   const [content, setContent] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [tags, setTags] = useState<string[]>([]);
+  const [pinOnDrop, setPinOnDrop] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -53,15 +60,19 @@ export function Composer({
     return tags;
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (opts?: { openShare?: boolean }) => {
     if (!content.trim() || submitting) return;
     setSubmitting(true);
     try {
       const finalTags = collectPendingTags();
-      await onCreateText(content, finalTags);
+      await onCreateText(content, finalTags, {
+        pinned: pinOnDrop,
+        openShare: opts?.openShare,
+      });
       setContent('');
       setTags([]);
       setTagInput('');
+      setPinOnDrop(false);
     } finally {
       setSubmitting(false);
     }
@@ -157,8 +168,8 @@ export function Composer({
       </div>
 
       {/* Bottom Toolbar */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2.5 dark:border-zinc-800/80">
-        <div className="flex items-center gap-1.5">
+      <div className="mt-3 flex flex-col gap-2.5 border-t border-zinc-100 pt-2.5 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800/80">
+        <div className="flex flex-wrap items-center gap-1.5">
           <input
             ref={fileInputRef}
             type="file"
@@ -202,15 +213,56 @@ export function Composer({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={handleSubmit}
-          disabled={!content.trim() || submitting}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--tray-accent)] px-4 py-1.5 text-xs font-medium text-[var(--tray-accent-fg)] shadow-xs transition active:scale-[0.97] hover:bg-[var(--tray-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0"
-        >
-          <Send className="h-3.5 w-3.5" />
-          Drop to Tray
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPinOnDrop((v) => !v)}
+            title={pinOnDrop ? 'Pinned on drop' : 'Pin on drop'}
+            aria-label="Pin on drop"
+            aria-pressed={pinOnDrop}
+            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-xs transition active:scale-95 sm:h-8 sm:w-8 ${
+              pinOnDrop
+                ? 'border-[var(--tray-accent)] bg-[var(--tray-accent)]/15 text-[var(--tray-accent)]'
+                : 'border-[var(--tray-border)] bg-[var(--tray-bg)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+            }`}
+          >
+            <Pin className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSubmit({ openShare: true })}
+            disabled={!content.trim() || submitting}
+            title="Drop & Share link"
+            aria-label="Drop and Share"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] text-[var(--tray-muted)] transition active:scale-95 hover:text-[var(--tray-ink)] disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+          </button>
+
+          {onSendNearbyText && (
+            <button
+              type="button"
+              onClick={() => onSendNearbyText(content.trim())}
+              disabled={!content.trim() || submitting}
+              title="Send via Nearby Drop"
+              aria-label="Send via Nearby Drop"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] text-[var(--tray-muted)] transition active:scale-95 hover:text-[var(--tray-ink)] disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8"
+            >
+              <Radio className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => handleSubmit()}
+            disabled={!content.trim() || submitting}
+            className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--tray-accent)] px-4 py-1.5 text-xs font-medium text-[var(--tray-accent-fg)] shadow-xs transition active:scale-[0.97] hover:bg-[var(--tray-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 sm:flex-none"
+          >
+            <Send className="h-3.5 w-3.5" />
+            Drop to Tray
+          </button>
+        </div>
       </div>
     </div>
   );

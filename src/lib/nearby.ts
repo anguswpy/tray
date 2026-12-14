@@ -15,9 +15,6 @@ export interface IncomingNearbyOffer {
   textContent?: string;
 }
 
-const ADJECTIVES = ['Amber', 'Cobalt', 'Cedar', 'Ivory', 'Sage', 'Coral', 'Slate', 'Ochre'];
-const ANIMALS = ['Fox', 'Owl', 'Lynx', 'Wren', 'Hare', 'Seal', 'Hawk', 'Deer'];
-
 export function detectDeviceLabel(): string {
   if (typeof navigator === 'undefined') return 'Desktop';
   const ua = navigator.userAgent;
@@ -29,7 +26,33 @@ export function detectDeviceLabel(): string {
   return 'Desktop';
 }
 
-export function getOrCreateDeviceIdentity(): NearbyPeer {
+export function detectBrowserLabel(): string {
+  if (typeof navigator === 'undefined') return 'Browser';
+  const ua = navigator.userAgent;
+  if (/Edg\//i.test(ua)) return 'Edge';
+  if (/OPR\//i.test(ua) || /Opera/i.test(ua)) return 'Opera';
+  if (/Firefox\//i.test(ua)) return 'Firefox';
+  if (/Chrome\//i.test(ua) || /CriOS/i.test(ua)) return 'Chrome';
+  if (/Safari\//i.test(ua)) return 'Safari';
+  return 'Browser';
+}
+
+const CUSTOM_NAME_KEY = 'tray-device-name-custom';
+
+export function setCustomDeviceName(name: string): void {
+  if (typeof window === 'undefined') return;
+  const trimmed = name.trim();
+  if (trimmed) {
+    localStorage.setItem(CUSTOM_NAME_KEY, trimmed);
+  }
+}
+
+export function clearCustomDeviceName(): void {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem(CUSTOM_NAME_KEY);
+}
+
+export function getOrCreateDeviceIdentity(ip?: string | null): NearbyPeer {
   const device = detectDeviceLabel();
   if (typeof window === 'undefined') {
     return { id: 'server', name: `${device} · Tray`, device };
@@ -39,12 +62,11 @@ export function getOrCreateDeviceIdentity(): NearbyPeer {
     id = crypto.randomUUID().slice(0, 8);
     sessionStorage.setItem('tray-peer-id', id);
   }
-  let name = localStorage.getItem('tray-device-name');
-  if (!name) {
-    const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
-    const ani = ANIMALS[Math.floor(Math.random() * ANIMALS.length)];
-    name = `${device} · ${adj} ${ani}`;
-    localStorage.setItem('tray-device-name', name);
+  const custom = localStorage.getItem(CUSTOM_NAME_KEY);
+  if (custom && custom.trim()) {
+    return { id, name: custom.trim(), device };
   }
+  const browser = detectBrowserLabel();
+  const name = `${device} · ${browser}${ip ? ` (${ip})` : ''}`;
   return { id, name, device };
 }
