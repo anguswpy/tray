@@ -248,6 +248,53 @@ export function TrayApp({
     [pushToast]
   );
 
+  const handleQuickShareText = useCallback(
+    async (content: string, tags: string[] = []) => {
+      if (mode === 'guest') {
+        setDraftNearbyText(content);
+        setShareModal({ open: true, item: null, fileUrl: null, tab: 'nearby' });
+        pushToast('Ready to share via Nearby');
+        return;
+      }
+
+      const res = await fetch('/api/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, tags }),
+      });
+      if (!res.ok) {
+        pushToast('Failed to create share link', 'error');
+        return;
+      }
+      const data = await res.json();
+      const created: TrayItem = data.item;
+
+      await fetch(`/api/items/${created.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ archived: true }),
+      });
+
+      const shareRes = await fetch(`/api/items/${created.id}/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: true,
+          expiresIn: '24h',
+          burnAfterView: false,
+        }),
+      });
+
+      const sharedItem: TrayItem = shareRes.ok
+        ? { ...(await shareRes.json()).item, archived: true }
+        : { ...created, archived: true };
+
+      setItems((prev) => [sharedItem, ...prev.filter((i) => i.id !== sharedItem.id)]);
+      setShareModal({ open: true, item: sharedItem, fileUrl: null, tab: 'link' });
+    },
+    [mode, pushToast]
+  );
+
   const handleUploadFiles = useCallback(
     async (files: File[], tags: string[] = []) => {
       if (mode === 'guest') {
@@ -770,6 +817,7 @@ export function TrayApp({
           inputRef={composerRef}
           onCreateText={handleCreateText}
           onUploadFiles={handleUploadFiles}
+          onQuickShareText={handleQuickShareText}
           onSendNearbyText={(text) => {
             setDraftNearbyText(text);
             setShareModal({ open: true, item: null, fileUrl: null, tab: 'nearby' });
@@ -1011,6 +1059,9 @@ export function TrayApp({
         userEmail={userEmail}
         onResetAll={handleResetAll}
         onSignOut={handleSignOut}
+        deviceName={nearby.identity?.name ?? ''}
+        onRenameDevice={nearby.renameDevice}
+        onToast={(t) => pushToast(t)}
       />
 
       <MetadataModal

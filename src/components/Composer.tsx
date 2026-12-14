@@ -9,6 +9,7 @@ export function Composer({
   inputRef,
   onCreateText,
   onUploadFiles,
+  onQuickShareText,
   onSendNearbyText,
   onToast,
 }: {
@@ -19,6 +20,7 @@ export function Composer({
     options?: { pinned?: boolean; openShare?: boolean }
   ) => Promise<void>;
   onUploadFiles: (files: File[], tags: string[]) => Promise<void>;
+  onQuickShareText?: (content: string, tags: string[]) => Promise<void>;
   onSendNearbyText?: (text: string) => void;
   onToast: (text: string) => void;
 }) {
@@ -231,10 +233,27 @@ export function Composer({
 
           <button
             type="button"
-            onClick={() => handleSubmit({ openShare: true })}
+            onClick={async () => {
+              if (!content.trim() || submitting) return;
+              if (onQuickShareText) {
+                setSubmitting(true);
+                try {
+                  const finalTags = collectPendingTags();
+                  await onQuickShareText(content.trim(), finalTags);
+                  setContent('');
+                  setTags([]);
+                  setTagInput('');
+                  setPinOnDrop(false);
+                } finally {
+                  setSubmitting(false);
+                }
+              } else {
+                await handleSubmit({ openShare: true });
+              }
+            }}
             disabled={!content.trim() || submitting}
-            title="Drop & Share link"
-            aria-label="Drop and Share"
+            title="Quick share without adding to Tray"
+            aria-label="Quick share without adding to Tray"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] text-[var(--tray-muted)] transition active:scale-95 hover:text-[var(--tray-ink)] disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8"
           >
             <Share2 className="h-3.5 w-3.5" />

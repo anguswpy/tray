@@ -39,6 +39,9 @@ export function SettingsModal({
   userEmail,
   onResetAll,
   onSignOut,
+  deviceName = '',
+  onRenameDevice,
+  onToast,
 }: {
   open: boolean;
   onClose: () => void;
@@ -46,11 +49,15 @@ export function SettingsModal({
   userEmail?: string | null;
   onResetAll: () => Promise<void>;
   onSignOut?: () => void;
+  deviceName?: string;
+  onRenameDevice?: (name: string) => Promise<void>;
+  onToast?: (msg: string) => void;
 }) {
   const [theme, setTheme] = useState<ThemeChoice>('system');
   const [palette, setPalette] = useState<PaletteChoice>('studio');
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [nameDraft, setNameDraft] = useState(deviceName);
 
   useEffect(() => {
     if (!open) {
@@ -69,7 +76,8 @@ export function SettingsModal({
     } else {
       setPalette('studio');
     }
-  }, [open]);
+    setNameDraft(deviceName);
+  }, [open, deviceName]);
 
   const applyTheme = (choice: ThemeChoice) => {
     setTheme(choice);
@@ -198,6 +206,44 @@ export function SettingsModal({
                   })}
                 </div>
               </div>
+
+              {/* Device Name (Nearby Drop) */}
+              {onRenameDevice && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[var(--tray-muted)]">
+                    Device Name (Nearby Drop)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      placeholder="e.g. Angus's MacBook"
+                      className="min-w-0 flex-1 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-1.5 text-xs text-[var(--tray-ink)] placeholder:text-[var(--tray-muted)] focus:border-[var(--tray-accent)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onRenameDevice(nameDraft);
+                        onToast?.('Device name updated');
+                      }}
+                      className="shrink-0 rounded-xl bg-[var(--tray-accent)] px-3 py-1.5 text-xs font-medium text-[var(--tray-accent-fg)] transition hover:bg-[var(--tray-accent-hover)]"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onRenameDevice('');
+                        onToast?.('Device name reset');
+                      }}
+                      className="shrink-0 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--tray-muted)] transition hover:text-[var(--tray-ink)]"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Sync & Cloud */}
               <div className="rounded-xl border border-[var(--tray-border)] p-3.5">
