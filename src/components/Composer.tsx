@@ -3,6 +3,7 @@
 import { ClipboardPaste, Paperclip, Send, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { detectTextKind } from '@/lib/detect';
+import { extractTableMarkdownFromClipboard } from '@/lib/table-paste';
 
 export function Composer({
   inputRef,
@@ -101,6 +102,18 @@ export function Composer({
         rows={2}
         value={content}
         onChange={(e) => setContent(e.target.value)}
+        onPaste={(e) => {
+          if (!e.clipboardData) return;
+          const tableMd = extractTableMarkdownFromClipboard(e.clipboardData);
+          if (tableMd) {
+            e.preventDefault();
+            const el = e.currentTarget;
+            const start = el.selectionStart ?? content.length;
+            const end = el.selectionEnd ?? content.length;
+            const next = content.slice(0, start) + tableMd + content.slice(end);
+            setContent(next);
+          }
+        }}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
             e.preventDefault();

@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  Archive,
   Cloud,
   HardDrive,
   LogOut,
@@ -38,9 +37,6 @@ export function SettingsModal({
   onClose,
   mode,
   userEmail,
-  showArchive,
-  archiveCount,
-  onToggleArchive,
   onResetAll,
   onSignOut,
 }: {
@@ -48,9 +44,6 @@ export function SettingsModal({
   onClose: () => void;
   mode: 'local' | 'supabase' | 'guest';
   userEmail?: string | null;
-  showArchive: boolean;
-  archiveCount: number;
-  onToggleArchive: () => void;
   onResetAll: () => Promise<void>;
   onSignOut?: () => void;
 }) {
@@ -206,29 +199,6 @@ export function SettingsModal({
                 </div>
               </div>
 
-              {/* Archive */}
-              <div className="flex items-center justify-between rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3.5 py-2.5">
-                <div className="flex items-center gap-2.5">
-                  <Archive className="h-4 w-4 text-[var(--tray-muted)]" />
-                  <div>
-                    <p className="text-sm font-medium text-[var(--tray-ink)]">Archive</p>
-                    <p className="text-xs text-[var(--tray-muted)]">
-                      {archiveCount} archived {archiveCount === 1 ? 'item' : 'items'}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleArchive();
-                    onClose();
-                  }}
-                  className="rounded-lg border border-[var(--tray-border)] bg-[var(--tray-surface)] px-3 py-1.5 text-xs font-medium text-[var(--tray-ink)] transition active:scale-[0.97] hover:bg-[var(--tray-surface-2)]"
-                >
-                  {showArchive ? 'Back to Tray' : 'View Archive'}
-                </button>
-              </div>
-
               {/* Sync & Cloud */}
               <div className="rounded-xl border border-[var(--tray-border)] p-3.5">
                 <div className="flex items-center justify-between">
@@ -309,7 +279,7 @@ export function SettingsModal({
                   <div>
                     <p className="text-xs font-medium text-[var(--tray-ink)]">Reset everything</p>
                     <p className="text-[11px] text-[var(--tray-muted)]">
-                      Clear all items, files, and preferences
+                      Reset items to starter examples &amp; restore defaults
                     </p>
                   </div>
                 </div>

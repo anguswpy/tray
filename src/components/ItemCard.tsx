@@ -8,19 +8,24 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileArchive,
   FileText,
   Flame,
   Globe,
   Image as ImageIcon,
+  Info,
   Link2,
+  MoreHorizontal,
   Pencil,
   Pin,
   Share2,
+  SlidersHorizontal,
+  Sparkles,
   StickyNote,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { formatBytes, formatRelativeTime } from '@/lib/detect';
+import { useEffect, useRef, useState } from 'react';
+import { formatBytes, formatRelativeTime, stripTrackingParams } from '@/lib/detect';
 import { getGuestBlobUrl } from '@/lib/guest-store';
 import { renderMarkdownToHtml } from '@/lib/markdown';
 import type { TrayItem } from '@/lib/types';
@@ -32,6 +37,10 @@ export function ItemCard({
   onDelete,
   onOpenShare,
   onOpenLightbox,
+  onOpenMetadata,
+  onOpenImageTools,
+  onOpenPdfTools,
+  onZipFile,
   onTagClick,
   onToast,
 }: {
@@ -41,15 +50,32 @@ export function ItemCard({
   onDelete: (id: string) => Promise<void>;
   onOpenShare: (item: TrayItem) => void;
   onOpenLightbox: (src: string, title: string | null, downloadHref: string) => void;
+  onOpenMetadata: (item: TrayItem, fileUrl: string | null) => void;
+  onOpenImageTools: (item: TrayItem, fileUrl: string) => void;
+  onOpenPdfTools: (item: TrayItem, fileUrl: string) => void;
+  onZipFile: (item: TrayItem, fileUrl: string) => Promise<void>;
   onTagClick: (tag: string) => void;
   onToast: (text: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(item.title ?? '');
   const [draftContent, setDraftContent] = useState(item.content ?? '');
   const [draftTags, setDraftTags] = useState(item.tags.join(', '));
   const [guestUrl, setGuestUrl] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (mode !== 'guest' || !item.filePath) return;
@@ -259,46 +285,188 @@ export function ItemCard({
             <Share2 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Share</span>
           </button>
-          <button
-            type="button"
-            onClick={() => onUpdate(item.id, { pinned: !item.pinned })}
-            title={item.pinned ? 'Unpin' : 'Pin to top'}
-            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition ${
-              item.pinned
-                ? 'text-amber-500 hover:bg-amber-500/10'
-                : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'
-            }`}
-          >
-            <Pin className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={startEditing}
-            title="Edit"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onUpdate(item.id, { archived: !item.archived })}
-            title={item.archived ? 'Restore' : 'Archive'}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-          >
-            {item.archived ? (
-              <ArchiveRestore className="h-3.5 w-3.5" />
-            ) : (
-              <Archive className="h-3.5 w-3.5" />
+
+          {/* Context-aware Tools Menu */}
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              title="Tools & actions"
+              aria-label="Tools and actions"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+
+            {menuOpen && (
+              <div className="absolute right-0 z-30 mt-1 w-52 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] p-1.5 text-xs shadow-xl">
+                {item.kind === 'image' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenImageTools(item, fileUrl);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
+                    Compress / Resize / Edit
+                  </button>
+                )}
+
+                {item.kind === 'pdf' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenPdfTools(item, fileUrl);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
+                    Edit / Split / Merge PDF
+                  </button>
+                )}
+
+                {(item.kind === 'file' || item.kind === 'pdf' || item.kind === 'image') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onZipFile(item, fileUrl);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                  >
+                    <FileArchive className="h-3.5 w-3.5 text-[var(--tray-muted)]" />
+                    Compress to .zip
+                  </button>
+                )}
+
+                {item.kind === 'code' && item.language === 'json' && item.content && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setMenuOpen(false);
+                      try {
+                        const formatted = JSON.stringify(JSON.parse(item.content!), null, 2);
+                        await onUpdate(item.id, { content: formatted });
+                        onToast('JSON formatted');
+                      } catch {
+                        onToast('Invalid JSON');
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
+                    Format JSON
+                  </button>
+                )}
+
+                {(item.kind === 'text' || item.kind === 'markdown') && item.content && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setMenuOpen(false);
+                      const cleaned = item.content!.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+                      await onUpdate(item.id, { content: cleaned });
+                      onToast('Whitespace cleaned');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
+                    Clean whitespace
+                  </button>
+                )}
+
+                {item.kind === 'link' && item.url && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setMenuOpen(false);
+                      const clean = stripTrackingParams(item.url!);
+                      await navigator.clipboard.writeText(clean);
+                      onToast('Clean URL copied');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
+                    Copy clean URL
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenMetadata(
+                      item,
+                      item.kind === 'image' || item.kind === 'pdf' || item.kind === 'file'
+                        ? fileUrl
+                        : null
+                    );
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                >
+                  <Info className="h-3.5 w-3.5 text-[var(--tray-muted)]" />
+                  View metadata
+                </button>
+
+                <div className="my-1 border-t border-[var(--tray-border)]" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onUpdate(item.id, { pinned: !item.pinned });
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                >
+                  <Pin className="h-3.5 w-3.5 text-[var(--tray-muted)]" />
+                  {item.pinned ? 'Unpin' : 'Pin to top'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    startEditing();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                >
+                  <Pencil className="h-3.5 w-3.5 text-[var(--tray-muted)]" />
+                  Edit
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onUpdate(item.id, { archived: !item.archived });
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                >
+                  {item.archived ? (
+                    <ArchiveRestore className="h-3.5 w-3.5 text-[var(--tray-muted)]" />
+                  ) : (
+                    <Archive className="h-3.5 w-3.5 text-[var(--tray-muted)]" />
+                  )}
+                  {item.archived ? 'Restore' : 'Archive'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onDelete(item.id);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </button>
+              </div>
             )}
-          </button>
-          <button
-            type="button"
-            onClick={() => onDelete(item.id)}
-            title="Delete"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          </div>
         </div>
       </div>
 

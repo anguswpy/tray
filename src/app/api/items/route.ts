@@ -92,12 +92,13 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
   const userId = await getActiveUserId();
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
+  const reseed = new URL(request.url).searchParams.get('reseed') !== '0';
   const store = getStore();
   const [active, archived] = await Promise.all([
     store.listItems(userId, { view: 'active' }),
@@ -108,5 +109,25 @@ export async function DELETE() {
     [...active, ...archived].map((item) => store.deleteItem(userId, item.id))
   );
 
-  return NextResponse.json({ cleared: true });
+  if (!reseed) {
+    return NextResponse.json({ cleared: true, items: [] });
+  }
+
+  const welcome = await store.createTextItem(userId, {
+    title: 'Welcome to Tray',
+    content:
+      '# Welcome to Tray\nYour personal cross-device scratchpad & file drop.\n\n- Press `Cmd/Ctrl+V` anywhere to paste text, links, or screenshots\n- Drag & drop any file or PDF onto the canvas\n- Click **Share** on any item for a public link + QR code',
+    tags: ['welcome', 'tips'],
+  });
+  const snippet = await store.createTextItem(userId, {
+    title: 'Quick clipboard helper',
+    content: `export async function copyToClipboard(text: string) {\n  await navigator.clipboard.writeText(text);\n}`,
+    tags: ['code'],
+  });
+  const pinned = await store.updateItem(userId, welcome.id, { pinned: true });
+
+  return NextResponse.json({
+    cleared: true,
+    items: [pinned ?? welcome, snippet],
+  });
 }

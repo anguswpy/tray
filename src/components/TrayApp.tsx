@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Archive,
   Code2,
   FileText,
   Globe,
@@ -22,14 +23,22 @@ import {
   createGuestFileItem,
   createGuestTextItem,
   deleteGuestItem,
+  getGuestBlob,
+  getGuestNonSeedItems,
   listGuestItems,
+  resetGuestToExamples,
   updateGuestItem,
 } from '@/lib/guest-store';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { extractTableMarkdownFromClipboard } from '@/lib/table-paste';
 import type { ItemKind, TrayItem } from '@/lib/types';
+import { createSingleFileZip } from '@/lib/zip';
 import { Composer } from './Composer';
+import { ImageToolsModal } from './ImageToolsModal';
 import { ItemCard } from './ItemCard';
 import { LightboxModal } from './LightboxModal';
+import { MetadataModal } from './MetadataModal';
+import { PdfToolsModal } from './PdfToolsModal';
 import { SettingsModal } from './SettingsModal';
 import { ShareModal } from './ShareModal';
 import { ToastContainer, type ToastMessage } from './ToastContainer';
@@ -52,6 +61,20 @@ export function TrayApp({
   const [dragging, setDragging] = useState(false);
   const [shareItem, setShareItem] = useState<TrayItem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [metadataTarget, setMetadataTarget] = useState<{
+    item: TrayItem;
+    fileUrl: string | null;
+  } | null>(null);
+  const [imageToolsTarget, setImageToolsTarget] = useState<{
+    item: TrayItem;
+    fileUrl: string;
+  } | null>(null);
+  const [pdfToolsTarget, setPdfToolsTarget] = useState<{
+    item: TrayItem;
+    fileUrl: string;
+  } | null>(null);
+  const [guestImportCount, setGuestImportCount] = useState(0);
+  const [importingGuest, setImportingGuest] = useState(false);
   const [lightbox, setLightbox] = useState<{
     src: string;
     title: string | null;
@@ -105,6 +128,9 @@ export function TrayApp({
     }
 
     const supabase = createSupabaseBrowserClient();
+    getGuestNonSeedItems()
+      .then((list) => setGuestImportCount(list.length))
+      .catch(() => {});
     const channel = supabase
       .channel('tray_items_realtime')
       .on(
@@ -266,15 +292,17 @@ export function TrayApp({
 
   const handleResetAll = useCallback(async () => {
     if (mode === 'guest') {
-      await clearGuestAll();
+      const seeded = await resetGuestToExamples();
+      setItems(seeded);
     } else {
-      const res = await fetch('/api/items', { method: 'DELETE' });
+      const res = await fetch('/api/items?reseed=1', { method: 'DELETE' });
       if (!res.ok) {
         pushToast('Failed to reset items', 'error');
         return;
       }
+      const data = await res.json();
+      setItems(data.items || []);
     }
-    setItems([]);
     setSearch('');
     setOnlyPublic(false);
     setKindFilter('all');
@@ -290,8 +318,51 @@ export function TrayApp({
       document.documentElement.classList.remove('dark');
     }
     setSettingsOpen(false);
-    pushToast('Everything reset');
+    pushToast('Reset to starter examples');
   }, [mode, pushToast]);
+
+  const handleZipFile = useCallback(
+    async (item: TrayItem, fileUrl: string) => {
+      try {
+        const res = await fetch(fileUrl);
+        const buf = new Uint8Array(await res.arrayBuffer());
+        const zipBlob = createSingleFileZip(item.fileName || 'file', buf);
+        const zipName = `${(item.fileName || 'file').replace(/\.[^.]+$/, '')}.zip`;
+        const zipFile = new File([zipBlob], zipName, { type: 'application/zip' });
+        await handleUploadFiles([zipFile], item.tags);
+      } catch {
+        pushToast('Failed to create .zip', 'error');
+      }
+    },
+    [handleUploadFiles, pushToast]
+  );
+
+  const handleImportGuestToCloud = useCallback(async () => {
+    setImportingGuest(true);
+    try {
+      const guestItems = await getGuestNonSeedItems();
+      for (const g of guestItems) {
+        if (g.filePath) {
+          const blob = await getGuestBlob(g.id);
+          if (blob) {
+            const file = new File([blob], g.fileName || 'file', {
+              type: g.mimeType || 'application/octet-stream',
+            });
+            await handleUploadFiles([file], g.tags);
+          }
+        } else if (g.content) {
+          await handleCreateText(g.content, g.tags);
+        }
+      }
+      await clearGuestAll();
+      setGuestImportCount(0);
+      pushToast(`Imported ${guestItems.length} item(s) to Cloud`);
+    } catch {
+      pushToast('Failed to import some items', 'error');
+    } finally {
+      setImportingGuest(false);
+    }
+  }, [handleCreateText, handleUploadFiles, pushToast]);
 
   // Global clipboard paste (Cmd/Ctrl+V)
   useEffect(() => {
@@ -305,6 +376,16 @@ export function TrayApp({
 
       const dt = e.clipboardData;
       if (!dt) return;
+
+      // If focused in an input/textarea, let Composer's onPaste handle tables/text
+      if (!isEditable) {
+        const tableMd = extractTableMarkdownFromClipboard(dt);
+        if (tableMd) {
+          e.preventDefault();
+          await handleCreateText(tableMd);
+          return;
+        }
+      }
 
       const files: File[] = [];
       for (const item of Array.from(dt.items || [])) {
@@ -564,6 +645,32 @@ export function TrayApp({
 
       {/* Centered Single-Column Main */}
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-5 pb-12 sm:px-6">
+        {/* Guest -> Cloud Import Banner */}
+        {mode === 'supabase' && guestImportCount > 0 && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--tray-accent)]/40 bg-[var(--tray-surface)] px-4 py-2.5 text-xs">
+            <span className="text-[var(--tray-ink)]">
+              Found <strong>{guestImportCount}</strong> local item{guestImportCount === 1 ? '' : 's'} from Guest Mode.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setGuestImportCount(0)}
+                className="text-[var(--tray-muted)] hover:text-[var(--tray-ink)]"
+              >
+                Dismiss
+              </button>
+              <button
+                type="button"
+                disabled={importingGuest}
+                onClick={handleImportGuestToCloud}
+                className="rounded-lg bg-[var(--tray-accent)] px-2.5 py-1 font-medium text-[var(--tray-accent-fg)] hover:bg-[var(--tray-accent-hover)] disabled:opacity-60"
+              >
+                {importingGuest ? 'Importing...' : 'Import to Cloud'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {!showArchive ? (
           <Composer
             inputRef={composerRef}
@@ -640,31 +747,59 @@ export function TrayApp({
               </div>
             </LayoutGroup>
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={onlyPublic}
-              onClick={() => setOnlyPublic((v) => !v)}
-              className={`inline-flex shrink-0 items-center gap-1.5 self-start rounded-full px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] sm:self-auto sm:py-1 ${
-                onlyPublic
-                  ? 'bg-emerald-600 text-white shadow-xs dark:bg-emerald-500 dark:text-zinc-950'
-                  : 'border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
-              }`}
-            >
-              <Globe className="h-3.5 w-3.5" />
-              Public only
-              {publicCount > 0 && (
-                <span
-                  className={`rounded-full px-1.5 text-[10px] ${
-                    onlyPublic
-                      ? 'bg-white/20 text-white dark:bg-zinc-950/20 dark:text-zinc-950'
-                      : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
-                  }`}
-                >
-                  {publicCount}
-                </span>
-              )}
-            </button>
+            <div className="flex items-center gap-1.5 self-start sm:self-auto">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={onlyPublic}
+                onClick={() => setOnlyPublic((v) => !v)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] sm:py-1 ${
+                  onlyPublic
+                    ? 'bg-emerald-600 text-white shadow-xs dark:bg-emerald-500 dark:text-zinc-950'
+                    : 'border border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                Public only
+                {publicCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 text-[10px] ${
+                      onlyPublic
+                        ? 'bg-white/20 text-white dark:bg-zinc-950/20 dark:text-zinc-950'
+                        : 'bg-[var(--tray-surface-2)] text-[var(--tray-ink)]'
+                    }`}
+                  >
+                    {publicCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showArchive}
+                onClick={() => setShowArchive((v) => !v)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition active:scale-[0.97] sm:py-1 ${
+                  showArchive
+                    ? 'bg-[var(--tray-ink)] text-[var(--tray-bg)] shadow-xs'
+                    : 'border border-[var(--tray-border)] bg-[var(--tray-surface)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+                }`}
+              >
+                <Archive className="h-3.5 w-3.5" />
+                Archive
+                {archiveCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 text-[10px] ${
+                      showArchive
+                        ? 'bg-white/20 text-[var(--tray-bg)]'
+                        : 'bg-[var(--tray-surface-2)] text-[var(--tray-ink)]'
+                    }`}
+                  >
+                    {archiveCount}
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
 
           {allTags.length > 0 && (
@@ -740,6 +875,10 @@ export function TrayApp({
                     onOpenLightbox={(src, title, downloadHref) =>
                       setLightbox({ src, title, downloadHref })
                     }
+                    onOpenMetadata={(it, url) => setMetadataTarget({ item: it, fileUrl: url })}
+                    onOpenImageTools={(it, url) => setImageToolsTarget({ item: it, fileUrl: url })}
+                    onOpenPdfTools={(it, url) => setPdfToolsTarget({ item: it, fileUrl: url })}
+                    onZipFile={handleZipFile}
                     onTagClick={(tag) => setActiveTag(tag)}
                     onToast={(t) => pushToast(t)}
                   />
@@ -794,11 +933,30 @@ export function TrayApp({
         onClose={() => setSettingsOpen(false)}
         mode={mode}
         userEmail={userEmail}
-        showArchive={showArchive}
-        archiveCount={archiveCount}
-        onToggleArchive={() => setShowArchive((v) => !v)}
         onResetAll={handleResetAll}
         onSignOut={handleSignOut}
+      />
+
+      <MetadataModal
+        item={metadataTarget?.item ?? null}
+        fileUrl={metadataTarget?.fileUrl ?? null}
+        onClose={() => setMetadataTarget(null)}
+      />
+
+      <ImageToolsModal
+        item={imageToolsTarget?.item ?? null}
+        fileUrl={imageToolsTarget?.fileUrl ?? null}
+        onClose={() => setImageToolsTarget(null)}
+        onSaveNew={(file) => handleUploadFiles([file])}
+        onToast={(t) => pushToast(t)}
+      />
+
+      <PdfToolsModal
+        item={pdfToolsTarget?.item ?? null}
+        fileUrl={pdfToolsTarget?.fileUrl ?? null}
+        onClose={() => setPdfToolsTarget(null)}
+        onSaveNew={(file) => handleUploadFiles([file])}
+        onToast={(t) => pushToast(t)}
       />
 
       <LightboxModal

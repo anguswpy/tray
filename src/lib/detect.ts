@@ -110,8 +110,9 @@ export function detectTextKind(raw: string): DetectedTextResult {
     };
   }
 
-  // 5. Markdown heuristics
+  // 5. Markdown heuristics (including GFM tables)
   const isMarkdown =
+    /^\|.+\|\s*\n\|[\s:|-]+\|/m.test(trimmed) ||
     /^#{1,6}\s+.+/m.test(trimmed) ||
     /^[-*]\s+\[[ xX]\]\s+/m.test(trimmed) ||
     /\[[^\]]+\]\(https?:\/\/[^)]+\)/.test(trimmed) ||
@@ -259,4 +260,28 @@ export function normalizeTags(tags: string[]): string[] {
     }
   }
   return result.slice(0, 12);
+}
+
+const TRACKING_PARAMS = new Set([
+  'fbclid',
+  'gclid',
+  'mc_cid',
+  'mc_eid',
+  'si',
+  'igsh',
+  'ref_src',
+]);
+
+export function stripTrackingParams(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (key.toLowerCase().startsWith('utm_') || TRACKING_PARAMS.has(key.toLowerCase())) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
 }

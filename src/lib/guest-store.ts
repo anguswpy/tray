@@ -257,3 +257,45 @@ export async function clearGuestAll(): Promise<void> {
   });
   localStorage.setItem('tray-guest-seeded', '1');
 }
+
+export async function resetGuestToExamples(): Promise<TrayItem[]> {
+  const db = await openDb();
+  const seeded = buildGuestSeedItems();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([ITEMS_STORE, FILES_STORE], 'readwrite');
+    const itemsStore = tx.objectStore(ITEMS_STORE);
+    itemsStore.clear();
+    tx.objectStore(FILES_STORE).clear();
+    for (const item of seeded) {
+      itemsStore.put(item);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  localStorage.setItem('tray-guest-seeded', '1');
+  return seeded;
+}
+
+export async function getGuestNonSeedItems(): Promise<TrayItem[]> {
+  if (typeof indexedDB === 'undefined') return [];
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(ITEMS_STORE, 'readonly');
+    const req = tx.objectStore(ITEMS_STORE).getAll();
+    req.onsuccess = () => {
+      const items = (req.result as TrayItem[]) || [];
+      resolve(items.filter((i) => !i.id.startsWith('guest-')));
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getGuestBlob(id: string): Promise<Blob | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(FILES_STORE, 'readonly');
+    const req = tx.objectStore(FILES_STORE).get(id);
+    req.onsuccess = () => resolve((req.result as Blob | undefined) ?? null);
+    req.onerror = () => reject(req.error);
+  });
+}

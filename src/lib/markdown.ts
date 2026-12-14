@@ -19,14 +19,14 @@ function renderInline(text: string): string {
   // Inline code
   out = out.replace(/`([^`]+)`/g, (_, code) =>
     hold(
-      `<code class="rounded bg-zinc-200/70 px-1.5 py-0.5 text-[0.85em] font-mono text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100">${code}</code>`
+      `<code class="rounded bg-[var(--tray-surface-2)] px-1.5 py-0.5 text-[0.85em] font-mono text-[var(--tray-ink)]">${code}</code>`
     )
   );
 
   // Markdown links [label](https://...)
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (_, label, href) =>
     hold(
-      `<a href="${href}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 underline decoration-indigo-500/40 underline-offset-2 hover:text-indigo-500 dark:text-indigo-400">${label}</a>`
+      `<a href="${href}" target="_blank" rel="noopener noreferrer" class="text-[var(--tray-accent)] underline decoration-[var(--tray-accent)]/40 underline-offset-2 hover:opacity-80">${label}</a>`
     )
   );
 
@@ -35,7 +35,7 @@ function renderInline(text: string): string {
     const trimmed = rawUrl.replace(/[.,;:!?)]+$/, '');
     const trailing = rawUrl.slice(trimmed.length);
     return (
-      `<a href="${trimmed}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 underline decoration-indigo-500/40 underline-offset-2 hover:text-indigo-500 dark:text-indigo-400 break-all">${trimmed}</a>` +
+      `<a href="${trimmed}" target="_blank" rel="noopener noreferrer" class="text-[var(--tray-accent)] underline decoration-[var(--tray-accent)]/40 underline-offset-2 hover:opacity-80 break-all">${trimmed}</a>` +
       trailing
     );
   });
@@ -50,13 +50,23 @@ function renderInline(text: string): string {
   return out;
 }
 
+function parseTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split(/(?<!\\)\|/)
+    .map((c) => c.replace(/\\\|/g, '|').trim());
+}
+
 export function renderMarkdownToHtml(markdown: string): string {
-  const lines = markdown.split('\n');
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const html: string[] = [];
   let inCodeBlock = false;
   let codeLines: string[] = [];
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (line.trim().startsWith('```')) {
       if (inCodeBlock) {
         html.push(
@@ -74,6 +84,46 @@ export function renderMarkdownToHtml(markdown: string): string {
 
     if (inCodeBlock) {
       codeLines.push(line);
+      continue;
+    }
+
+    // GFM Markdown table
+    if (
+      line.trim().startsWith('|') &&
+      i + 1 < lines.length &&
+      /^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1].trim())
+    ) {
+      const headers = parseTableRow(line);
+      i += 1; // skip separator
+      const bodyRows: string[][] = [];
+      while (i + 1 < lines.length && lines[i + 1].trim().startsWith('|')) {
+        i += 1;
+        bodyRows.push(parseTableRow(lines[i]));
+      }
+      const ths = headers
+        .map(
+          (h) =>
+            `<th class="border-b border-[var(--tray-border)] bg-[var(--tray-surface-2)]/70 px-3 py-2 text-left text-xs font-semibold text-[var(--tray-ink)]">${renderInline(
+              h
+            )}</th>`
+        )
+        .join('');
+      const trs = bodyRows
+        .map(
+          (row) =>
+            `<tr class="border-b border-[var(--tray-border)]/60 last:border-b-0">${headers
+              .map(
+                (_, idx) =>
+                  `<td class="px-3 py-2 text-xs text-[var(--tray-ink)]/90">${renderInline(
+                    row[idx] ?? ''
+                  )}</td>`
+              )
+              .join('')}</tr>`
+        )
+        .join('');
+      html.push(
+        `<div class="my-2 overflow-x-auto rounded-xl border border-[var(--tray-border)]"><table class="w-full border-collapse text-left"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`
+      );
       continue;
     }
 
