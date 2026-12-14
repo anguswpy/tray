@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   Inbox,
   Link2,
+  Radio,
   Search,
   Settings,
   StickyNote,
@@ -38,6 +39,7 @@ import { ImageToolsModal } from './ImageToolsModal';
 import { ItemCard } from './ItemCard';
 import { LightboxModal } from './LightboxModal';
 import { MetadataModal } from './MetadataModal';
+import { NearbyModal } from './NearbyModal';
 import { PdfToolsModal } from './PdfToolsModal';
 import { SettingsModal } from './SettingsModal';
 import { ShareModal } from './ShareModal';
@@ -72,6 +74,11 @@ export function TrayApp({
   const [pdfToolsTarget, setPdfToolsTarget] = useState<{
     item: TrayItem;
     fileUrl: string;
+  } | null>(null);
+  const [nearbyOpen, setNearbyOpen] = useState(false);
+  const [nearbyItem, setNearbyItem] = useState<{
+    item: TrayItem;
+    fileUrl: string | null;
   } | null>(null);
   const [guestImportCount, setGuestImportCount] = useState(0);
   const [importingGuest, setImportingGuest] = useState(false);
@@ -110,12 +117,33 @@ export function TrayApp({
     }
   }, []);
 
-  // Live sync: Guest IndexedDB, SSE in Local Mode, Postgres Realtime in Supabase Mode
+  const notifyGuestSync = useCallback(() => {
+    if (mode !== 'guest' || typeof BroadcastChannel === 'undefined') return;
+    try {
+      const ch = new BroadcastChannel('tray-guest-sync');
+      ch.postMessage('changed');
+      ch.close();
+    } catch {
+      // ignore
+    }
+  }, [mode]);
+
+  // Live sync: Guest BroadcastChannel + IndexedDB, SSE in Local Mode, Postgres Realtime in Supabase Mode
   useEffect(() => {
     if (mode === 'guest') {
       listGuestItems()
         .then((guestItems) => setItems(guestItems))
         .catch(() => {});
+
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('tray-guest-sync');
+        ch.onmessage = () => {
+          listGuestItems()
+            .then((guestItems) => setItems(guestItems))
+            .catch(() => {});
+        };
+        return () => ch.close();
+      }
       return;
     }
 
@@ -169,6 +197,7 @@ export function TrayApp({
         }
         const item = await createGuestTextItem(content, tags, enrichedMeta);
         setItems((prev) => [item, ...prev]);
+        notifyGuestSync();
         pushToast('Saved to Tray');
         return;
       }
@@ -197,6 +226,7 @@ export function TrayApp({
           created.push(await createGuestFileItem(f, tags));
         }
         setItems((prev) => [...created, ...prev]);
+        notifyGuestSync();
         pushToast(
           created.length > 1
             ? `Uploaded ${created.length} files`
@@ -241,6 +271,7 @@ export function TrayApp({
         const updated = await updateGuestItem(id, patch);
         if (updated) {
           setItems((prev) => prev.map((i) => (i.id === id ? updated : i)));
+          notifyGuestSync();
           if (patch.pinned !== undefined) {
             pushToast(patch.pinned ? 'Pinned to top' : 'Unpinned');
           } else if (patch.archived !== undefined) {
@@ -275,6 +306,7 @@ export function TrayApp({
       if (mode === 'guest') {
         await deleteGuestItem(id);
         setItems((prev) => prev.filter((i) => i.id !== id));
+        notifyGuestSync();
         pushToast('Item deleted');
         return;
       }
@@ -294,6 +326,7 @@ export function TrayApp({
     if (mode === 'guest') {
       const seeded = await resetGuestToExamples();
       setItems(seeded);
+      notifyGuestSync();
     } else {
       const res = await fetch('/api/items?reseed=1', { method: 'DELETE' });
       if (!res.ok) {
@@ -633,6 +666,20 @@ export function TrayApp({
 
           <button
             type="button"
+            onClick={() => {
+              setNearbyItem(null);
+              setNearbyOpen(true);
+            }}
+            aria-label="Nearby Drop"
+            title="Nearby Drop (AirDrop)"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] px-2.5 text-xs font-medium text-[var(--tray-ink)] transition active:scale-95 hover:border-[var(--tray-accent)] hover:text-[var(--tray-accent)] sm:h-8"
+          >
+            <Radio className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
+            <span className="hidden sm:inline">Nearby</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Settings"
             title="Settings"
@@ -879,6 +926,10 @@ export function TrayApp({
                     onOpenImageTools={(it, url) => setImageToolsTarget({ item: it, fileUrl: url })}
                     onOpenPdfTools={(it, url) => setPdfToolsTarget({ item: it, fileUrl: url })}
                     onZipFile={handleZipFile}
+                    onSendNearby={(it, url) => {
+                      setNearbyItem({ item: it, fileUrl: url });
+                      setNearbyOpen(true);
+                    }}
                     onTagClick={(tag) => setActiveTag(tag)}
                     onToast={(t) => pushToast(t)}
                   />
@@ -956,6 +1007,18 @@ export function TrayApp({
         fileUrl={pdfToolsTarget?.fileUrl ?? null}
         onClose={() => setPdfToolsTarget(null)}
         onSaveNew={(file) => handleUploadFiles([file])}
+        onToast={(t) => pushToast(t)}
+      />
+
+      <NearbyModal
+        open={nearbyOpen}
+        preloadedItem={nearbyItem}
+        onClose={() => {
+          setNearbyOpen(false);
+          setNearbyItem(null);
+        }}
+        onReceiveText={(content) => handleCreateText(content)}
+        onReceiveFile={(file) => handleUploadFiles([file])}
         onToast={(t) => pushToast(t)}
       />
 

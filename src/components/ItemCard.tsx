@@ -18,6 +18,7 @@ import {
   MoreHorizontal,
   Pencil,
   Pin,
+  Radio,
   Share2,
   SlidersHorizontal,
   Sparkles,
@@ -25,6 +26,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { formatBytes, formatRelativeTime, stripTrackingParams } from '@/lib/detect';
 import { getGuestBlobUrl } from '@/lib/guest-store';
 import { renderMarkdownToHtml } from '@/lib/markdown';
@@ -41,6 +43,7 @@ export function ItemCard({
   onOpenImageTools,
   onOpenPdfTools,
   onZipFile,
+  onSendNearby,
   onTagClick,
   onToast,
 }: {
@@ -54,28 +57,98 @@ export function ItemCard({
   onOpenImageTools: (item: TrayItem, fileUrl: string) => void;
   onOpenPdfTools: (item: TrayItem, fileUrl: string) => void;
   onZipFile: (item: TrayItem, fileUrl: string) => Promise<void>;
+  onSendNearby: (item: TrayItem, fileUrl: string | null) => void;
   onTagClick: (tag: string) => void;
   onToast: (text: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    right: number;
+  } | null>(null);
   const [editing, setEditing] = useState(false);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [draftTitle, setDraftTitle] = useState(item.title ?? '');
   const [draftContent, setDraftContent] = useState(item.content ?? '');
   const [draftTags, setDraftTags] = useState(item.tags.join(', '));
   const [guestUrl, setGuestUrl] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!menuOpen) return;
+    const updatePos = () => {
+      const btn = buttonRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const right = Math.max(8, window.innerWidth - rect.right);
+      if (window.innerHeight - rect.bottom < 300) {
+        setMenuPos({ bottom: window.innerHeight - rect.top + 6, right });
+      } else {
+        setMenuPos({ top: rect.bottom + 6, right });
+      }
+    };
+    updatePos();
+
     const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        buttonRef.current &&
+        !buttonRef.current.contains(target)
+      ) {
         setMenuOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', updatePos, true);
+    window.addEventListener('resize', updatePos);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', updatePos, true);
+      window.removeEventListener('resize', updatePos);
+    };
   }, [menuOpen]);
+
+  // Live auto-save while editing (450ms debounce)
+  useEffect(() => {
+    if (!editing) return;
+    const parsedTags = draftTags
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const titleChanged = (draftTitle.trim() || null) !== (item.title ?? null);
+    const contentChanged =
+      item.content !== null && draftContent !== item.content;
+    const tagsChanged =
+      parsedTags.join(',') !== item.tags.join(',');
+
+    if (!titleChanged && !contentChanged && !tagsChanged) return;
+
+    setSaveState('saving');
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    autoSaveTimer.current = setTimeout(async () => {
+      await onUpdate(item.id, {
+        title: draftTitle.trim() || null,
+        ...(item.content !== null ? { content: draftContent } : {}),
+        tags: parsedTags,
+      });
+      setSaveState('saved');
+    }, 450);
+
+    return () => {
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    };
+  }, [editing, draftTitle, draftContent, draftTags, item.id, item.title, item.content, item.tags, onUpdate]);
 
   useEffect(() => {
     if (mode !== 'guest' || !item.filePath) return;
@@ -286,20 +359,48 @@ export function ItemCard({
             <span className="hidden sm:inline">Share</span>
           </button>
 
-          {/* Context-aware Tools Menu */}
-          <div ref={menuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setMenuOpen((v) => !v)}
-              title="Tools & actions"
-              aria-label="Tools and actions"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
+          {/* Context-aware Tools Menu (rendered in Portal so it is never clipped) */}
+          <button
+            ref={buttonRef}
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            title="Tools & actions"
+            aria-label="Tools and actions"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
 
-            {menuOpen && (
-              <div className="absolute right-0 z-30 mt-1 w-52 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] p-1.5 text-xs shadow-xl">
+          {menuOpen &&
+            menuPos &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                ref={menuRef}
+                style={{
+                  position: 'fixed',
+                  top: menuPos.top,
+                  bottom: menuPos.bottom,
+                  right: menuPos.right,
+                }}
+                className="z-50 w-52 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-surface)] p-1.5 text-xs shadow-xl"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onSendNearby(
+                      item,
+                      item.kind === 'image' || item.kind === 'pdf' || item.kind === 'file'
+                        ? fileUrl
+                        : null
+                    );
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                >
+                  <Radio className="h-3.5 w-3.5 text-[var(--tray-accent)]" />
+                  Send to Nearby
+                </button>
                 {item.kind === 'image' && (
                   <button
                     type="button"
@@ -464,9 +565,9 @@ export function ItemCard({
                   <Trash2 className="h-3.5 w-3.5" />
                   Delete
                 </button>
-              </div>
+              </div>,
+              document.body
             )}
-          </div>
         </div>
       </div>
 
@@ -495,20 +596,20 @@ export function ItemCard({
             placeholder="Tags (comma-separated)"
             className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
           />
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setEditing(false)}
-              className="rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            >
-              Cancel
-            </button>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-mono text-[var(--tray-muted)]">
+              {saveState === 'saving'
+                ? 'Saving...'
+                : saveState === 'saved'
+                ? 'Saved'
+                : 'Live auto-save'}
+            </span>
             <button
               type="button"
               onClick={handleSaveEdit}
-              className="rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
+              className="rounded-lg bg-[var(--tray-ink)] px-3 py-1.5 text-xs font-medium text-[var(--tray-bg)] hover:opacity-90"
             >
-              Save
+              Done
             </button>
           </div>
         </div>
@@ -608,13 +709,19 @@ export function ItemCard({
           )}
 
           {item.kind === 'code' && item.content && (
-            <pre className="overflow-x-auto rounded-xl border border-zinc-200 bg-zinc-950 p-3.5 font-mono text-xs leading-relaxed text-zinc-100 dark:border-zinc-800">
+            <pre
+              onDoubleClick={startEditing}
+              title="Double-click to edit"
+              className="overflow-x-auto rounded-xl border border-zinc-200 bg-zinc-950 p-3.5 font-mono text-xs leading-relaxed text-zinc-100 dark:border-zinc-800"
+            >
               <code>{item.content}</code>
             </pre>
           )}
 
           {(item.kind === 'markdown' || item.kind === 'text') && item.content && (
             <div
+              onDoubleClick={startEditing}
+              title="Double-click to edit"
               className="prose-sm max-w-none text-zinc-800 dark:text-zinc-200"
               dangerouslySetInnerHTML={{
                 __html: renderMarkdownToHtml(item.content),
