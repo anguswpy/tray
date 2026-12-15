@@ -10,6 +10,7 @@ import {
   FileText,
   Flame,
   Inbox,
+  Lock,
   ShieldAlert,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -29,6 +30,8 @@ export function PublicShareView({
   const [data, setData] = useState<PublicShareResponse>(initialData);
   const [revealing, setRevealing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [password, setPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
 
   const handleReveal = async () => {
     setRevealing(true);
@@ -36,6 +39,28 @@ export function PublicShareView({
       const res = await fetch(`/api/share/${token}`, { method: 'POST' });
       const next: PublicShareResponse = await res.json();
       setData(next);
+    } finally {
+      setRevealing(false);
+    }
+  };
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!password.trim()) return;
+    setRevealing(true);
+    setPasswordError(null);
+    try {
+      const res = await fetch(`/api/share/${token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const next = (await res.json()) as PublicShareResponse & { error?: string };
+      if (!res.ok || next.status === 'requires_password') {
+        setPasswordError(next.error || 'Incorrect password');
+      } else {
+        setData(next);
+      }
     } finally {
       setRevealing(false);
     }
@@ -109,6 +134,42 @@ export function PublicShareView({
             <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
               Burn-after-first-view links can only be opened once.
             </p>
+          </div>
+        )}
+
+        {data.status === 'requires_password' && (
+          <div className="rounded-2xl border border-zinc-200 bg-white p-8 text-center shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-indigo-500/10 text-indigo-500">
+              <Lock className="h-6 w-6" />
+            </div>
+            <h1 className="mt-4 text-base font-semibold text-zinc-900 dark:text-zinc-100">
+              Password-protected share
+            </h1>
+            <p className="mt-1.5 text-sm text-zinc-500 dark:text-zinc-400">
+              Enter the passphrase to view{' '}
+              {data.preview?.title || data.preview?.fileName || 'this shared item'}.
+            </p>
+            <form onSubmit={handleUnlock} className="mx-auto mt-5 max-w-xs space-y-2.5">
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter passphrase"
+                autoFocus
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              />
+              {passwordError && (
+                <p className="text-xs font-medium text-rose-500">{passwordError}</p>
+              )}
+              <button
+                type="submit"
+                disabled={revealing || !password.trim()}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+              >
+                <Lock className="h-4 w-4" />
+                {revealing ? 'Unlocking...' : 'Unlock'}
+              </button>
+            </form>
           </div>
         )}
 

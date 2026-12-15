@@ -18,13 +18,17 @@ export async function POST(
       expiresIn: body.expiresIn,
       burnAfterView: body.burnAfterView,
       regenerate: Boolean(body.regenerate),
+      password: body.password,
+      customSlug: body.customSlug,
     });
 
     if (!updated) {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
     return NextResponse.json({ item: updated });
-  } catch {
-    return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Invalid request body';
+    const status = msg.includes('already in use') ? 409 : 400;
+    return NextResponse.json({ error: msg }, { status });
   }
 }

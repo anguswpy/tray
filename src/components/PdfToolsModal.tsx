@@ -2,6 +2,8 @@
 
 import { PDFDocument, StandardFonts, degrees, rgb } from '@cantoo/pdf-lib';
 import {
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileText,
   GripVertical,
@@ -29,12 +31,14 @@ interface PageEntry {
 export function PdfToolsModal({
   item,
   fileUrl,
+  otherPdfs = [],
   onClose,
   onSaveNew,
   onToast,
 }: {
   item: TrayItem | null;
   fileUrl: string | null;
+  otherPdfs?: { item: TrayItem; getBytes: () => Promise<Uint8Array | null> }[];
   onClose: () => void;
   onSaveNew: (file: File) => Promise<void>;
   onToast: (text: string) => void;
@@ -454,6 +458,42 @@ export function PdfToolsModal({
                           <div className="flex items-center gap-0.5">
                             <button
                               type="button"
+                              disabled={idx === 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (idx === 0) return;
+                                setPages((prev) => {
+                                  const next = [...prev];
+                                  [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                  return next;
+                                });
+                                setSelectedIdx(idx - 1);
+                              }}
+                              title="Move earlier"
+                              className="rounded p-1 hover:bg-[var(--tray-surface-2)] disabled:opacity-30"
+                            >
+                              <ChevronLeft className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === pages.length - 1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (idx === pages.length - 1) return;
+                                setPages((prev) => {
+                                  const next = [...prev];
+                                  [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                                  return next;
+                                });
+                                setSelectedIdx(idx + 1);
+                              }}
+                              title="Move later"
+                              className="rounded p-1 hover:bg-[var(--tray-surface-2)] disabled:opacity-30"
+                            >
+                              <ChevronRight className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setPages((prev) =>
@@ -526,26 +566,61 @@ export function PdfToolsModal({
                   )}
 
                   {/* Merge PDF */}
-                  <div className="flex items-center justify-between rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs">
-                    <span className="text-[var(--tray-muted)]">
-                      {mergeFiles.length > 0
-                        ? `+${mergeFiles.length} PDF(s) to merge`
-                        : 'Merge another PDF'}
-                    </span>
-                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--tray-border)] bg-[var(--tray-surface)] px-2.5 py-1 font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]">
-                      <Plus className="h-3.5 w-3.5" />
-                      Add PDF
-                      <input
-                        type="file"
-                        accept="application/pdf"
-                        multiple
-                        className="hidden"
-                        onChange={(e) => {
-                          const files = Array.from(e.target.files || []);
-                          if (files.length > 0) setMergeFiles((prev) => [...prev, ...files]);
+                  <div className="space-y-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--tray-muted)]">
+                        {mergeFiles.length > 0
+                          ? `+${mergeFiles.length} PDF(s) to merge`
+                          : 'Merge another PDF'}
+                      </span>
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--tray-border)] bg-[var(--tray-surface)] px-2.5 py-1 font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]">
+                        <Plus className="h-3.5 w-3.5" />
+                        Add PDF
+                        <input
+                          type="file"
+                          accept="application/pdf"
+                          multiple
+                          className="hidden"
+                          onChange={(e) => {
+                            const files = Array.from(e.target.files || []);
+                            if (files.length > 0) setMergeFiles((prev) => [...prev, ...files]);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+                    {otherPdfs.length > 0 && (
+                      <select
+                        aria-label="Merge PDF from Tray"
+                        defaultValue=""
+                        onChange={async (e) => {
+                          const id = e.target.value;
+                          e.target.value = '';
+                          const found = otherPdfs.find((p) => p.item.id === id);
+                          if (!found) return;
+                          const bytes = await found.getBytes();
+                          if (bytes) {
+                            const file = new File(
+                              [new Uint8Array(bytes)],
+                              found.item.fileName || 'tray.pdf',
+                              { type: 'application/pdf' }
+                            );
+                            setMergeFiles((prev) => [...prev, file]);
+                            onToast(`Added ${file.name} to merge`);
+                          }
                         }}
-                      />
-                    </label>
+                        className="w-full rounded-lg border border-[var(--tray-border)] bg-[var(--tray-surface)] px-2.5 py-1.5 text-xs text-[var(--tray-ink)] focus:outline-none"
+                      >
+                        <option value="" disabled>
+                          + Merge PDF from Tray...
+                        </option>
+                        {otherPdfs.map((p) => (
+                          <option key={p.item.id} value={p.item.id}>
+                            {p.item.fileName || p.item.title || 'Untitled PDF'}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
 
                   {/* Lock / Unlock */}

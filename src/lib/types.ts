@@ -44,6 +44,7 @@ export interface TrayItem {
   shareBurnAfterView: boolean;
   shareViews: number;
   shareBurnedAt: string | null;
+  sharePasswordProtected?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -51,6 +52,7 @@ export interface TrayItem {
 export type PublicShareStatus =
   | 'ready'
   | 'requires_reveal'
+  | 'requires_password'
   | 'burned'
   | 'expired'
   | 'not_found';
@@ -105,6 +107,8 @@ export interface ShareConfigInput {
   expiresIn?: ShareExpiryOption;
   burnAfterView?: boolean;
   regenerate?: boolean;
+  password?: string | null;
+  customSlug?: string | null;
 }
 
 export interface ItemListFilter {

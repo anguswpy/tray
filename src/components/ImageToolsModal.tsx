@@ -1,21 +1,34 @@
 'use client';
 
 import {
+  Crop,
   Download,
   FlipHorizontal,
   FlipVertical,
   Image as ImageIcon,
+  Pencil,
   RotateCw,
   Save,
+  ShieldCheck,
+  Undo2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatBytes } from '@/lib/detect';
 import type { TrayItem } from '@/lib/types';
 
 type OutputFormat = 'image/webp' | 'image/jpeg' | 'image/png';
 type ResizePreset = '100' | '75' | '50' | '1200' | '800';
+type CropPreset = 'original' | '1:1' | '16:9' | '4:3';
+
+interface Stroke {
+  color: string;
+  highlighter: boolean;
+  points: { x: number; y: number }[];
+}
+
+const PEN_COLORS = ['#D9532F', '#2563EB', '#16A34A', '#FACC15', '#111827'];
 
 export function ImageToolsModal({
   item,
@@ -33,9 +46,15 @@ export function ImageToolsModal({
   const [format, setFormat] = useState<OutputFormat>('image/webp');
   const [quality, setQuality] = useState(82);
   const [resize, setResize] = useState<ResizePreset>('100');
+  const [crop, setCrop] = useState<CropPreset>('original');
   const [rotate, setRotate] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [penColor, setPenColor] = useState(PEN_COLORS[0]);
+  const [highlighter, setHighlighter] = useState(false);
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const drawingRef = useRef(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [outputBlob, setOutputBlob] = useState<Blob | null>(null);
   const [saving, setSaving] = useState(false);
@@ -49,8 +68,27 @@ export function ImageToolsModal({
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (cancelled) return;
-      let w = img.naturalWidth;
-      let h = img.naturalHeight;
+      let sx = 0;
+      let sy = 0;
+      let sw = img.naturalWidth;
+      let sh = img.naturalHeight;
+
+      if (crop !== 'original') {
+        const targetRatio = crop === '1:1' ? 1 : crop === '16:9' ? 16 / 9 : 4 / 3;
+        const srcRatio = sw / sh;
+        if (srcRatio > targetRatio) {
+          const newW = Math.round(sh * targetRatio);
+          sx = Math.round((sw - newW) / 2);
+          sw = newW;
+        } else {
+          const newH = Math.round(sw / targetRatio);
+          sy = Math.round((sh - newH) / 2);
+          sh = newH;
+        }
+      }
+
+      let w = sw;
+      let h = sh;
 
       if (resize === '75') {
         w = Math.round(w * 0.75);
@@ -76,10 +114,32 @@ export function ImageToolsModal({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
+      ctx.save();
       ctx.translate(canvas.width / 2, canvas.height / 2);
       ctx.rotate((rotate * Math.PI) / 180);
       ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
-      ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      ctx.drawImage(img, sx, sy, sw, sh, -w / 2, -h / 2, w, h);
+      ctx.restore();
+
+      for (const stroke of strokes) {
+        if (stroke.points.length < 2) continue;
+        ctx.save();
+        ctx.strokeStyle = stroke.color;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.globalAlpha = stroke.highlighter ? 0.35 : 0.95;
+        ctx.lineWidth = Math.max(
+          stroke.highlighter ? 14 : 4,
+          Math.round(Math.max(canvas.width, canvas.height) * (stroke.highlighter ? 0.025 : 0.006))
+        );
+        ctx.beginPath();
+        ctx.moveTo(stroke.points[0].x * canvas.width, stroke.points[0].y * canvas.height);
+        for (let i = 1; i < stroke.points.length; i++) {
+          ctx.lineTo(stroke.points[i].x * canvas.width, stroke.points[i].y * canvas.height);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
 
       canvas.toBlob(
         (blob) => {
@@ -98,7 +158,7 @@ export function ImageToolsModal({
       cancelled = true;
       if (objUrl) URL.revokeObjectURL(objUrl);
     };
-  }, [item, fileUrl, format, quality, resize, rotate, flipH, flipV]);
+  }, [item, fileUrl, format, quality, resize, crop, rotate, flipH, flipV, strokes]);
 
   const ext = format === 'image/webp' ? 'webp' : format === 'image/jpeg' ? 'jpg' : 'png';
   const baseName = (item?.fileName || 'image').replace(/\.[^.]+$/, '');
@@ -144,15 +204,139 @@ export function ImageToolsModal({
 
             <div className="space-y-4">
               {previewUrl && (
-                <div className="flex items-center justify-center overflow-hidden rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] p-2">
+                <div className="relative flex items-center justify-center overflow-hidden rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] p-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={previewUrl}
                     alt="Preview"
-                    className="max-h-48 w-auto rounded-lg object-contain"
+                    draggable={false}
+                    onPointerDown={(e) => {
+                      if (!annotateMode) return;
+                      drawingRef.current = true;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pt = {
+                        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+                        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+                      };
+                      setStrokes((prev) => [
+                        ...prev,
+                        { color: penColor, highlighter, points: [pt] },
+                      ]);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!annotateMode || !drawingRef.current) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pt = {
+                        x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+                        y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+                      };
+                      setStrokes((prev) => {
+                        if (prev.length === 0) return prev;
+                        const next = [...prev];
+                        const last = next[next.length - 1];
+                        next[next.length - 1] = { ...last, points: [...last.points, pt] };
+                        return next;
+                      });
+                    }}
+                    onPointerUp={() => {
+                      drawingRef.current = false;
+                    }}
+                    onPointerLeave={() => {
+                      drawingRef.current = false;
+                    }}
+                    className={`max-h-48 w-auto select-none rounded-lg object-contain ${
+                      annotateMode ? 'cursor-crosshair touch-none' : ''
+                    }`}
                   />
                 </div>
               )}
+
+              {/* Crop & Annotate */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-1">
+                  <Crop className="h-3.5 w-3.5 text-[var(--tray-muted)]" />
+                  {(['original', '1:1', '16:9', '4:3'] as CropPreset[]).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setCrop(c)}
+                      className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                        crop === c
+                          ? 'border-[var(--tray-accent)] bg-[var(--tray-accent)]/15 text-[var(--tray-accent)]'
+                          : 'border-[var(--tray-border)] bg-[var(--tray-bg)] text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+                      }`}
+                    >
+                      {c === 'original' ? 'Original' : c}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAnnotateMode((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    annotateMode
+                      ? 'border-[var(--tray-accent)] bg-[var(--tray-accent)] text-[var(--tray-accent-fg)]'
+                      : 'border-[var(--tray-border)] bg-[var(--tray-bg)] text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]'
+                  }`}
+                >
+                  <Pencil className="h-3 w-3" />
+                  {annotateMode ? 'Drawing' : 'Annotate'}
+                </button>
+              </div>
+
+              {annotateMode && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3 py-2 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    {PEN_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setPenColor(c)}
+                        aria-label={`Color ${c}`}
+                        className={`h-5 w-5 rounded-full border-2 ${
+                          penColor === c ? 'border-[var(--tray-ink)] scale-110' : 'border-transparent'
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setHighlighter((v) => !v)}
+                      className={`ml-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                        highlighter
+                          ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                          : 'text-[var(--tray-muted)] hover:text-[var(--tray-ink)]'
+                      }`}
+                    >
+                      {highlighter ? 'Highlighter' : 'Pen'}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={strokes.length === 0}
+                      onClick={() => setStrokes((prev) => prev.slice(0, -1))}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)] disabled:opacity-40"
+                    >
+                      <Undo2 className="h-3 w-3" />
+                      Undo
+                    </button>
+                    <button
+                      type="button"
+                      disabled={strokes.length === 0}
+                      onClick={() => setStrokes([])}
+                      className="rounded-md px-2 py-0.5 text-[11px] text-rose-500 hover:bg-rose-500/10 disabled:opacity-40"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                EXIF &amp; GPS metadata stripped on export
+              </div>
 
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>

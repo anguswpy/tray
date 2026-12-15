@@ -8,21 +8,26 @@ export default async function ShareTargetPage({
 }: {
   searchParams: Promise<{ title?: string; text?: string; url?: string }>;
 }) {
-  const userId = await getActiveUserId();
-  if (!userId) {
-    redirect('/login');
-  }
-
   const params = await searchParams;
   const combined = [params.title, params.text, params.url]
     .filter((v): v is string => Boolean(v && v.trim()))
-    .join('\n');
+    .join('\n')
+    .trim();
 
-  if (combined.trim()) {
+  const userId = await getActiveUserId();
+  if (!userId) {
+    if (combined) {
+      redirect(`/?shareText=${encodeURIComponent(combined)}`);
+    }
+    redirect('/');
+  }
+
+  if (combined) {
     await getStore().createTextItem(userId, {
-      content: combined.trim(),
+      content: combined,
       title: params.title?.trim() || null,
     });
+    redirect('/?shared=1');
   }
 
   redirect('/');

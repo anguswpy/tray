@@ -25,6 +25,7 @@ create table if not exists public.tray_items (
   share_burn_after_view boolean not null default false,
   share_views integer not null default 0,
   share_burned_at timestamptz,
+  share_password_hash text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

@@ -31,6 +31,8 @@ import {
   deriveSiteName,
   formatBytes,
   formatRelativeTime,
+  isAudioFile,
+  isVideoFile,
   stripTrackingParams,
 } from '@/lib/detect';
 import { getGuestBlobUrl } from '@/lib/guest-store';
@@ -50,6 +52,9 @@ export function ItemCard({
   onZipFile,
   onTagClick,
   onToast,
+  selected = false,
+  selectionActive = false,
+  onToggleSelect,
 }: {
   item: TrayItem;
   mode?: 'local' | 'supabase' | 'guest';
@@ -69,6 +74,9 @@ export function ItemCard({
   onZipFile: (item: TrayItem, fileUrl: string) => Promise<void>;
   onTagClick: (tag: string) => void;
   onToast: (text: string) => void;
+  selected?: boolean;
+  selectionActive?: boolean;
+  onToggleSelect?: (id: string, shiftKey: boolean) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -78,6 +86,8 @@ export function ItemCard({
     right: number;
   } | null>(null);
   const [editing, setEditing] = useState(false);
+  const [swipeX, setSwipeX] = useState(0);
+  const touchStartRef = useRef<{ x: number; y: number; locked: 'h' | 'v' | null } | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [draftTitle, setDraftTitle] = useState(item.title ?? '');
   const [draftContent, setDraftContent] = useState(item.content ?? '');
@@ -279,13 +289,16 @@ export function ItemCard({
           </span>
         );
       case 'pdf':
-      case 'file':
+      case 'file': {
+        const audio = isAudioFile(item.mimeType, item.fileName);
+        const video = isVideoFile(item.mimeType, item.fileName);
         return (
           <span className="inline-flex items-center gap-1 rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
             <FileText className="h-3 w-3 text-indigo-500" />
-            {item.kind === 'pdf' ? 'PDF' : 'File'}
+            {item.kind === 'pdf' ? 'PDF' : audio ? 'Audio' : video ? 'Video' : 'File'}
           </span>
         );
+      }
       default:
         return (
           <span className="inline-flex items-center gap-1 rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
@@ -297,9 +310,53 @@ export function ItemCard({
   };
 
   return (
+    <div className="relative overflow-hidden rounded-2xl">
+      {swipeX !== 0 && (
+        <div
+          className={`pointer-events-none absolute inset-0 flex items-center px-5 text-xs font-semibold text-white ${
+            swipeX > 0 ? 'justify-start bg-[var(--tray-accent)]' : 'justify-end bg-amber-600'
+          }`}
+        >
+          {swipeX > 0 ? (item.pinned ? 'Unpin' : 'Pin') : item.archived ? 'Restore' : 'Archive'}
+        </div>
+      )}
     <article
-      className={`group min-w-0 overflow-hidden rounded-2xl border bg-[var(--tray-surface)] p-4 shadow-2xs transition-colors duration-150 hover:border-[var(--tray-border-hover)] ${
-        item.pinned
+      onTouchStart={(e) => {
+        if (editing || e.touches.length !== 1) return;
+        touchStartRef.current = {
+          x: e.touches[0].clientX,
+          y: e.touches[0].clientY,
+          locked: null,
+        };
+      }}
+      onTouchMove={(e) => {
+        const st = touchStartRef.current;
+        if (!st || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - st.x;
+        const dy = e.touches[0].clientY - st.y;
+        if (!st.locked) {
+          if (Math.abs(dx) < 14 && Math.abs(dy) < 14) return;
+          st.locked = Math.abs(dx) > Math.abs(dy) * 1.5 ? 'h' : 'v';
+        }
+        if (st.locked === 'h') {
+          setSwipeX(Math.max(-110, Math.min(110, dx)));
+        }
+      }}
+      onTouchEnd={() => {
+        const dx = swipeX;
+        touchStartRef.current = null;
+        setSwipeX(0);
+        if (dx > 75) {
+          onUpdate(item.id, { pinned: !item.pinned });
+        } else if (dx < -75) {
+          onUpdate(item.id, { archived: !item.archived });
+        }
+      }}
+      style={swipeX !== 0 ? { transform: `translateX(${swipeX}px)` } : undefined}
+      className={`group relative min-w-0 overflow-hidden rounded-2xl border bg-[var(--tray-surface)] p-4 shadow-2xs transition-transform duration-150 hover:border-[var(--tray-border-hover)] ${
+        selected
+          ? 'border-[var(--tray-accent)] ring-2 ring-[var(--tray-accent)]/40'
+          : item.pinned
           ? 'border-[var(--tray-border)] border-l-2 border-l-[var(--tray-accent)]'
           : 'border-[var(--tray-border)]'
       }`}
@@ -307,6 +364,25 @@ export function ItemCard({
       {/* Header */}
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
+          {onToggleSelect && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelect(item.id, e.shiftKey);
+              }}
+              aria-label={selected ? 'Deselect item' : 'Select item'}
+              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] transition ${
+                selected
+                  ? 'border-[var(--tray-accent)] bg-[var(--tray-accent)] text-[var(--tray-accent-fg)] opacity-100'
+                  : selectionActive
+                  ? 'border-[var(--tray-border-hover)] bg-[var(--tray-bg)] opacity-100'
+                  : 'border-[var(--tray-border-hover)] bg-[var(--tray-bg)] opacity-0 group-hover:opacity-100'
+              }`}
+            >
+              {selected ? <Check className="h-3 w-3" /> : null}
+            </button>
+          )}
           {kindBadge()}
           {item.pinned && (
             <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
@@ -644,10 +720,17 @@ export function ItemCard({
           )}
 
           {(item.kind === 'pdf' || item.kind === 'file') && (
+            <div className="space-y-2.5">
             <div className="flex flex-col gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800 dark:bg-zinc-950">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                  {item.kind === 'pdf' ? 'PDF' : 'FILE'}
+                  {item.kind === 'pdf'
+                    ? 'PDF'
+                    : isAudioFile(item.mimeType, item.fileName)
+                    ? 'AUD'
+                    : isVideoFile(item.mimeType, item.fileName)
+                    ? 'VID'
+                    : 'FILE'}
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
@@ -697,6 +780,19 @@ export function ItemCard({
                   </>
                 )}
               </div>
+            </div>
+              {isAudioFile(item.mimeType, item.fileName) && (
+                <audio controls preload="metadata" src={fileUrl} className="w-full" />
+              )}
+              {isVideoFile(item.mimeType, item.fileName) && (
+                <video
+                  controls
+                  playsInline
+                  preload="metadata"
+                  src={fileUrl}
+                  className="max-h-72 w-full rounded-xl bg-black"
+                />
+              )}
             </div>
           )}
 
@@ -797,5 +893,6 @@ export function ItemCard({
         </div>
       )}
     </article>
+    </div>
   );
 }

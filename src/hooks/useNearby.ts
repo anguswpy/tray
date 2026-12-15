@@ -74,6 +74,13 @@ export function useNearby({ onReceiveText, onReceiveFile, onToast }: UseNearbyOp
   const [incomingOffer, setIncomingOffer] = useState<ActiveNearbyOffer | null>(null);
   const [sendingTo, setSendingTo] = useState<string | null>(null);
   const [transferProgress, setTransferProgress] = useState<number | null>(null);
+  const [transferState, setTransferState] = useState<{
+    direction: 'send' | 'receive';
+    fileName: string;
+    percent: number;
+    currentIndex: number;
+    totalFiles: number;
+  } | null>(null);
 
   const channelRef = useRef<ReturnType<ReturnType<typeof createSupabaseBrowserClient>['channel']> | null>(null);
   const identityRef = useRef<NearbyPeer | null>(null);
@@ -175,7 +182,15 @@ export function useNearby({ onReceiveText, onReceiveFile, onToast }: UseNearbyOp
             fileName: pending.fileName,
             mimeType: pending.mimeType,
           });
-          setTransferProgress(Math.round(((i + 1) / totalChunks) * 100));
+          const pct = Math.round(((i + 1) / totalChunks) * 100);
+          setTransferProgress(pct);
+          setTransferState((prev) => ({
+            direction: 'send',
+            fileName: pending.fileName || 'file',
+            percent: pct,
+            currentIndex: prev?.currentIndex ?? 1,
+            totalFiles: prev?.totalFiles ?? 1,
+          }));
         }
         await sendSignal('file-done', {
           transferId: tid,
@@ -184,6 +199,7 @@ export function useNearby({ onReceiveText, onReceiveFile, onToast }: UseNearbyOp
         pendingSendsRef.current.delete(tid);
         setSendingTo(null);
         setTransferProgress(null);
+        setTransferState(null);
         onToastRef.current(`Sent ${pending.fileName || 'file'}`);
         pending.resolve?.();
         return;
@@ -209,7 +225,15 @@ export function useNearby({ onReceiveText, onReceiveFile, onToast }: UseNearbyOp
           acc.chunks[index] = data;
           acc.received += 1;
         }
-        setTransferProgress(Math.round((acc.received / acc.total) * 100));
+        const pct = Math.round((acc.received / acc.total) * 100);
+        setTransferProgress(pct);
+        setTransferState({
+          direction: 'receive',
+          fileName: acc.fileName,
+          percent: pct,
+          currentIndex: 1,
+          totalFiles: 1,
+        });
         return;
       }
 
@@ -218,6 +242,7 @@ export function useNearby({ onReceiveText, onReceiveFile, onToast }: UseNearbyOp
         const acc = incomingChunksRef.current.get(tid);
         incomingChunksRef.current.delete(tid);
         setTransferProgress(null);
+        setTransferState(null);
         if (!acc) return;
 
         const parts = acc.chunks.map((c) => base64ToUint8(c));
@@ -471,6 +496,23 @@ export function useNearby({ onReceiveText, onReceiveFile, onToast }: UseNearbyOp
     []
   );
 
+  const sendFilesToPeer = useCallback(
+    async (peerId: string, files: File[]) => {
+      for (let i = 0; i < files.length; i++) {
+        setTransferState({
+          direction: 'send',
+          fileName: files[i].name,
+          percent: 0,
+          currentIndex: i + 1,
+          totalFiles: files.length,
+        });
+        await sendToPeer(peerId, { file: files[i] });
+      }
+      setTransferState(null);
+    },
+    [sendToPeer]
+  );
+
   return {
     identity,
     peers,
@@ -478,7 +520,9 @@ export function useNearby({ onReceiveText, onReceiveFile, onToast }: UseNearbyOp
     incomingOffer,
     sendingTo,
     transferProgress,
+    transferState,
     sendToPeer,
+    sendFilesToPeer,
     acceptIncoming,
     declineIncoming,
     renameDevice,

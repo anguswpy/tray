@@ -21,6 +21,7 @@ export function LightboxModal({
   onClose: () => void;
 }) {
   const [textPreview, setTextPreview] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<1 | 1.5 | 2>(1);
 
   const isTextFile =
     kind === 'file' &&
@@ -33,6 +34,7 @@ export function LightboxModal({
   useEffect(() => {
     if (!src) return;
     setTextPreview(null);
+    setZoom(1);
     if (isTextFile) {
       fetch(src)
         .then((r) => r.text())
@@ -73,6 +75,15 @@ export function LightboxModal({
             <div className="flex w-full items-center justify-between gap-4 text-white">
               <span className="truncate text-sm font-medium">{title || 'Preview'}</span>
               <div className="flex items-center gap-2">
+                {!isPdf && !isVideo && !isAudio && !isTextFile && (
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => (z === 1 ? 1.5 : z === 1.5 ? 2 : 1))}
+                    className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+                  >
+                    {zoom}x
+                  </button>
+                )}
                 {isPdf && (
                   <a
                     href={src}

@@ -32,6 +32,14 @@ export interface ShareModalNearbyProps {
       title?: string;
     }
   ) => Promise<void>;
+  sendFilesToPeer?: (peerId: string, files: File[]) => Promise<void>;
+  transferState?: {
+    direction: 'send' | 'receive';
+    fileName: string;
+    percent: number;
+    currentIndex: number;
+    totalFiles: number;
+  } | null;
   renameDevice?: (newName: string) => Promise<void>;
 }
 
@@ -41,6 +49,8 @@ export function ShareModal({
   fileUrl = null,
   initialTab = 'link',
   initialNearbyText = '',
+  initialNearbyFiles = [],
+  defaultShareExpiry = '24h',
   mode = 'local',
   onClose,
   onUpdated,
@@ -52,6 +62,8 @@ export function ShareModal({
   fileUrl?: string | null;
   initialTab?: 'link' | 'nearby';
   initialNearbyText?: string;
+  initialNearbyFiles?: File[];
+  defaultShareExpiry?: ShareExpiryOption;
   mode?: 'local' | 'supabase' | 'guest';
   onClose: () => void;
   onUpdated: (updated: TrayItem) => void;
@@ -59,8 +71,10 @@ export function ShareModal({
   onToast: (text: string) => void;
 }) {
   const [tab, setTab] = useState<'link' | 'nearby'>(initialTab);
-  const [expiresIn, setExpiresIn] = useState<ShareExpiryOption>('24h');
+  const [expiresIn, setExpiresIn] = useState<ShareExpiryOption>(defaultShareExpiry);
   const [burnAfterView, setBurnAfterView] = useState(false);
+  const [customSlug, setCustomSlug] = useState('');
+  const [passwordDraft, setPasswordDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -115,6 +129,8 @@ export function ShareModal({
     expiresIn?: ShareExpiryOption;
     burnAfterView?: boolean;
     regenerate?: boolean;
+    password?: string | null;
+    customSlug?: string | null;
   }) => {
     if (!item) return;
     setSaving(true);
@@ -124,11 +140,13 @@ export function ShareModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
-      if (!res.ok) throw new Error('Failed');
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not update share settings');
+      }
       onUpdated(data.item);
-    } catch {
-      onToast('Could not update share settings');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not update share settings');
     } finally {
       setSaving(false);
     }
@@ -207,9 +225,12 @@ export function ShareModal({
             connected={nearby.connected}
             sendingTo={nearby.sendingTo}
             transferProgress={nearby.transferProgress}
+            transferState={nearby.transferState}
             preloadedItem={item ? { item, fileUrl } : null}
             initialText={initialNearbyText}
+            initialFiles={initialNearbyFiles}
             onSendToPeer={nearby.sendToPeer}
+            onSendFilesToPeer={nearby.sendFilesToPeer}
             onRenameDevice={nearby.renameDevice}
             onToast={onToast}
           />
@@ -393,6 +414,68 @@ export function ShareModal({
                       className="h-36 w-36"
                     />
                   </div>
+                  <div className="w-full space-y-2 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-zinc-500">/s/</span>
+                      <input
+                        type="text"
+                        value={customSlug}
+                        onChange={(e) => setCustomSlug(e.target.value)}
+                        placeholder={item?.shareToken || 'custom-slug'}
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-900 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                      />
+                      <button
+                        type="button"
+                        disabled={saving || !customSlug.trim()}
+                        onClick={async () => {
+                          await updateShare({ enabled: true, customSlug: customSlug.trim() });
+                          setCustomSlug('');
+                        }}
+                        className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
+                      >
+                        Set slug
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="password"
+                        value={passwordDraft}
+                        onChange={(e) => setPasswordDraft(e.target.value)}
+                        placeholder={
+                          item?.sharePasswordProtected
+                            ? 'Password set (enter new to change)'
+                            : 'Optional passphrase'
+                        }
+                        className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-900 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                      />
+                      <button
+                        type="button"
+                        disabled={saving || !passwordDraft.trim()}
+                        onClick={async () => {
+                          await updateShare({ enabled: true, password: passwordDraft.trim() });
+                          setPasswordDraft('');
+                          onToast('Password set');
+                        }}
+                        className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
+                      >
+                        Lock
+                      </button>
+                      {item?.sharePasswordProtected && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={async () => {
+                            await updateShare({ enabled: true, password: null });
+                            onToast('Password removed');
+                          }}
+                          className="rounded-lg px-2 py-1 text-xs text-rose-500 hover:bg-rose-500/10"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="flex w-full items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
                     <span>
                       {item?.shareViews ?? 0} {item?.shareViews === 1 ? 'view' : 'views'}

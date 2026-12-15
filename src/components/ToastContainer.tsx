@@ -3,10 +3,16 @@
 import { CheckCircle2, Info, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastMessage {
   id: string;
   text: string;
   tone?: 'success' | 'info' | 'error';
+  action?: ToastAction;
 }
 
 export function ToastContainer({
@@ -35,6 +41,18 @@ export function ToastContainer({
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
             )}
             <span>{toast.text}</span>
+            {toast.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  toast.action?.onClick();
+                  onDismiss(toast.id);
+                }}
+                className="ml-1 rounded-lg bg-[var(--tray-accent)]/15 px-2 py-0.5 text-xs font-semibold text-[var(--tray-accent)] transition hover:bg-[var(--tray-accent)]/25"
+              >
+                {toast.action.label}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}

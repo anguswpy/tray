@@ -11,10 +11,20 @@ export async function GET(
 }
 
 export async function POST(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ token: string }> }
 ) {
   const { token } = await context.params;
-  const result = await getStore().revealBurnShare(token);
+  let password: string | undefined;
+  try {
+    const body = await request.json();
+    if (typeof body?.password === 'string') password = body.password;
+  } catch {
+    // empty body is fine for burn reveal
+  }
+  const result = await getStore().revealBurnShare(token, password);
+  if (result.status === 'requires_password') {
+    return NextResponse.json({ ...result, error: 'Incorrect password' }, { status: 401 });
+  }
   return NextResponse.json(result);
 }

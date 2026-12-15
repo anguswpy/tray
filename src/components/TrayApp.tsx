@@ -3,6 +3,7 @@
 import {
   Archive,
   Code2,
+  FileArchive,
   FileText,
   Globe,
   Image as ImageIcon,
@@ -12,11 +13,13 @@ import {
   Search,
   Settings,
   StickyNote,
+  Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import Link from 'next/link';
+import { PDFDocument } from '@cantoo/pdf-lib';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { detectTextKind } from '@/lib/detect';
 import {
@@ -33,8 +36,20 @@ import {
 import { useNearby } from '@/hooks/useNearby';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { extractTableMarkdownFromClipboard } from '@/lib/table-paste';
+import {
+  clearPendingMutation,
+  enqueueMutation,
+  listPendingMutations,
+  loadCachedItems,
+  saveCachedItems,
+} from '@/lib/offline-queue';
+import {
+  DEFAULT_PREFS,
+  loadPreferences,
+  type TrayPreferences,
+} from '@/lib/preferences';
 import type { ItemKind, TrayItem } from '@/lib/types';
-import { createSingleFileZip } from '@/lib/zip';
+import { createMultiFileZip, createSingleFileZip } from '@/lib/zip';
 import { Composer } from './Composer';
 import { ImageToolsModal } from './ImageToolsModal';
 import { ItemCard } from './ItemCard';
@@ -101,15 +116,33 @@ export function TrayApp({
   const dragCounter = useRef(0);
 
   const pushToast = useCallback(
-    (text: string, tone: ToastMessage['tone'] = 'success') => {
+    (
+      text: string,
+      tone: ToastMessage['tone'] = 'success',
+      action?: ToastMessage['action']
+    ) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev, { id, text, tone }]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 2800);
+      setToasts((prev) => [...prev, { id, text, tone, action }]);
+      setTimeout(
+        () => {
+          setToasts((prev) => prev.filter((t) => t.id !== id));
+        },
+        action ? 5000 : 2800
+      );
     },
     []
   );
+
+  const [prefs, setPrefs] = useState<TrayPreferences>(DEFAULT_PREFS);
+  const [isOnline, setIsOnline] = useState(true);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const lastSelectedIdRef = useRef<string | null>(null);
+  const pendingDeletesRef = useRef<
+    Map<string, { item: TrayItem; timer: ReturnType<typeof setTimeout> }>
+  >(new Map());
+  const autoExpireRanRef = useRef(false);
+
 
   const refreshItems = useCallback(async () => {
     try {
@@ -220,6 +253,46 @@ export function TrayApp({
         return;
       }
 
+      if (!navigator.onLine) {
+        const now = new Date().toISOString();
+        const offlineItem: TrayItem = {
+          id: `offline-${Date.now()}`,
+          userId: 'offline',
+          kind: detectTextKind(content).kind,
+          title: null,
+          content,
+          language: detectTextKind(content).language ?? null,
+          url: detectTextKind(content).url ?? null,
+          urlMeta: detectTextKind(content).urlMeta ?? null,
+          filePath: null,
+          fileName: null,
+          fileSize: null,
+          mimeType: null,
+          tags,
+          pinned: Boolean(options?.pinned),
+          archived: false,
+          shareEnabled: false,
+          shareToken: null,
+          shareExpiresAt: null,
+          shareBurnAfterView: false,
+          shareViews: 0,
+          shareBurnedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        setItems((prev) => [offlineItem, ...prev]);
+        await enqueueMutation({
+          id: offlineItem.id,
+          type: 'create_text',
+          content,
+          tags,
+          pinned: options?.pinned,
+        });
+        setPendingSyncCount((c) => c + 1);
+        pushToast('Saved offline (will sync)');
+        return;
+      }
+
       const res = await fetch('/api/items', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -247,6 +320,82 @@ export function TrayApp({
     },
     [pushToast]
   );
+
+  useEffect(() => {
+    setPrefs(loadPreferences());
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('shared') === '1') {
+      pushToast('Shared to Tray');
+      window.history.replaceState({}, '', '/');
+    } else if (params.get('shareText')) {
+      const txt = params.get('shareText')!;
+      window.history.replaceState({}, '', '/');
+      void handleCreateText(txt);
+    }
+  }, [handleCreateText, pushToast]);
+
+  useEffect(() => {
+    if (mode === 'guest') return;
+    saveCachedItems(items);
+  }, [items, mode]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setIsOnline(navigator.onLine);
+    listPendingMutations().then((q) => setPendingSyncCount(q.length));
+
+    if (!navigator.onLine && mode !== 'guest' && items.length === 0) {
+      loadCachedItems().then((cached) => {
+        if (cached.length > 0) setItems(cached);
+      });
+    }
+
+    const flushQueue = async () => {
+      if (mode === 'guest') return;
+      const pending = await listPendingMutations();
+      if (pending.length === 0) return;
+      for (const op of pending) {
+        try {
+          if (op.type === 'create_text') {
+            await fetch('/api/items', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ content: op.content, tags: op.tags }),
+            });
+          } else if (op.type === 'update') {
+            await fetch(`/api/items/${op.itemId}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(op.patch),
+            });
+          } else if (op.type === 'delete') {
+            await fetch(`/api/items/${op.itemId}`, { method: 'DELETE' });
+          }
+          await clearPendingMutation(op.id);
+        } catch {
+          break;
+        }
+      }
+      const remaining = await listPendingMutations();
+      setPendingSyncCount(remaining.length);
+      if (remaining.length === 0) {
+        await refreshItems();
+        pushToast('Synced offline changes');
+      }
+    };
+
+    const onOnline = () => {
+      setIsOnline(true);
+      void flushQueue();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [mode, items.length, refreshItems, pushToast]);
 
   const handleQuickShareText = useCallback(
     async (content: string, tags: string[] = []) => {
@@ -293,6 +442,52 @@ export function TrayApp({
       setShareModal({ open: true, item: sharedItem, fileUrl: null, tab: 'link' });
     },
     [mode, pushToast]
+  );
+
+  const handleQuickShareFile = useCallback(
+    async (file: File, tags: string[] = []) => {
+      if (mode === 'guest') {
+        setDraftNearbyFiles([file]);
+        setShareModal({ open: true, item: null, fileUrl: null, tab: 'nearby' });
+        pushToast('Ready to share file via Nearby');
+        return;
+      }
+
+      const fd = new FormData();
+      fd.append('file', file);
+      if (tags.length > 0) fd.append('tags', JSON.stringify(tags));
+      const res = await fetch('/api/items', { method: 'POST', body: fd });
+      if (!res.ok) {
+        pushToast('Failed to upload file for sharing', 'error');
+        return;
+      }
+      const data = await res.json();
+      const created: TrayItem = data.item;
+
+      await fetch(`/api/items/${created.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ archived: true }),
+      });
+
+      const shareRes = await fetch(`/api/items/${created.id}/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: true,
+          expiresIn: prefs.defaultShareExpiry,
+          burnAfterView: false,
+        }),
+      });
+
+      const sharedItem: TrayItem = shareRes.ok
+        ? { ...(await shareRes.json()).item, archived: true }
+        : { ...created, archived: true };
+
+      setItems((prev) => [sharedItem, ...prev.filter((i) => i.id !== sharedItem.id)]);
+      setShareModal({ open: true, item: sharedItem, fileUrl: null, tab: 'link' });
+    },
+    [mode, prefs.defaultShareExpiry, pushToast]
   );
 
   const handleUploadFiles = useCallback(
@@ -352,7 +547,16 @@ export function TrayApp({
           if (patch.pinned !== undefined) {
             pushToast(patch.pinned ? 'Pinned to top' : 'Unpinned');
           } else if (patch.archived !== undefined) {
-            pushToast(patch.archived ? 'Moved to Archive' : 'Restored to Tray');
+            if (patch.archived) {
+              pushToast('Moved to Archive', 'success', {
+                label: 'Undo',
+                onClick: () => {
+                  void handleUpdate(id, { archived: false });
+                },
+              });
+            } else {
+              pushToast('Restored to Tray');
+            }
           }
         }
         return;
@@ -372,31 +576,62 @@ export function TrayApp({
       if (patch.pinned !== undefined) {
         pushToast(patch.pinned ? 'Pinned to top' : 'Unpinned');
       } else if (patch.archived !== undefined) {
-        pushToast(patch.archived ? 'Moved to Archive' : 'Restored to Tray');
+        if (patch.archived) {
+          pushToast('Moved to Archive', 'success', {
+            label: 'Undo',
+            onClick: () => {
+              void handleUpdate(id, { archived: false });
+            },
+          });
+        } else {
+          pushToast('Restored to Tray');
+        }
       }
     },
-    [pushToast]
+    [mode, pushToast]
   );
 
   const handleDelete = useCallback(
     async (id: string) => {
-      if (mode === 'guest') {
-        await deleteGuestItem(id);
-        setItems((prev) => prev.filter((i) => i.id !== id));
-        notifyGuestSync();
-        pushToast('Item deleted');
-        return;
-      }
+      const target = items.find((i) => i.id === id);
+      if (!target) return;
 
-      const res = await fetch(`/api/items/${id}`, { method: 'DELETE' });
-      if (!res.ok) {
-        pushToast('Failed to delete item', 'error');
-        return;
-      }
       setItems((prev) => prev.filter((i) => i.id !== id));
-      pushToast('Item deleted');
+      setSelectedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+
+      const timer = setTimeout(async () => {
+        pendingDeletesRef.current.delete(id);
+        if (mode === 'guest') {
+          await deleteGuestItem(id);
+          notifyGuestSync();
+        } else {
+          const res = await fetch(`/api/items/${id}`, { method: 'DELETE' });
+          if (!res.ok) {
+            setItems((prev) => [target, ...prev]);
+            pushToast('Failed to delete item', 'error');
+          }
+        }
+      }, 5000);
+
+      pendingDeletesRef.current.set(id, { item: target, timer });
+      pushToast('Item deleted', 'success', {
+        label: 'Undo',
+        onClick: () => {
+          const pending = pendingDeletesRef.current.get(id);
+          if (pending) {
+            clearTimeout(pending.timer);
+            pendingDeletesRef.current.delete(id);
+            setItems((prev) => [pending.item, ...prev]);
+          }
+        },
+      });
     },
-    [mode, pushToast]
+    [items, mode, pushToast]
   );
 
   const handleResetAll = useCallback(async () => {
@@ -694,6 +929,153 @@ export function TrayApp({
   });
 
   const [draftNearbyText, setDraftNearbyText] = useState('');
+  const [draftNearbyFiles, setDraftNearbyFiles] = useState<File[]>([]);
+  const handleToggleSelect = useCallback(
+    (id: string, shiftKey: boolean) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (shiftKey && lastSelectedIdRef.current) {
+          const ids = visibleItems.map((i) => i.id);
+          const start = ids.indexOf(lastSelectedIdRef.current);
+          const end = ids.indexOf(id);
+          if (start !== -1 && end !== -1) {
+            const [lo, hi] = start < end ? [start, end] : [end, start];
+            for (let i = lo; i <= hi; i++) next.add(ids[i]);
+            return next;
+          }
+        }
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        lastSelectedIdRef.current = id;
+        return next;
+      });
+    },
+    [visibleItems]
+  );
+
+  const selectedItems = useMemo(
+    () => visibleItems.filter((i) => selectedIds.has(i.id)),
+    [visibleItems, selectedIds]
+  );
+
+  const selectedFiles = useMemo(
+    () =>
+      selectedItems.filter(
+        (i) => i.kind === 'image' || i.kind === 'pdf' || i.kind === 'file'
+      ),
+    [selectedItems]
+  );
+
+  const selectedPdfs = useMemo(
+    () => selectedItems.filter((i) => i.kind === 'pdf'),
+    [selectedItems]
+  );
+
+  const handleBulkArchive = useCallback(async () => {
+    const ids = Array.from(selectedIds);
+    setSelectedIds(new Set());
+    for (const id of ids) {
+      await handleUpdate(id, { archived: !showArchive });
+    }
+  }, [selectedIds, showArchive, handleUpdate]);
+
+  const handleBulkDelete = useCallback(async () => {
+    const ids = Array.from(selectedIds);
+    setSelectedIds(new Set());
+    for (const id of ids) {
+      await handleDelete(id);
+    }
+  }, [selectedIds, handleDelete]);
+
+  const readItemBytes = useCallback(
+    async (it: TrayItem): Promise<Uint8Array | null> => {
+      if (mode === 'guest') {
+        const blob = await getGuestBlob(it.id);
+        if (!blob) return null;
+        return new Uint8Array(await blob.arrayBuffer());
+      }
+      const res = await fetch(`/api/files/${it.id}`);
+      if (!res.ok) return null;
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    [mode]
+  );
+
+  const handleBulkZip = useCallback(async () => {
+    const entries: { fileName: string; data: Uint8Array }[] = [];
+    for (const it of selectedFiles) {
+      const data = await readItemBytes(it);
+      if (data) {
+        entries.push({
+          fileName: it.fileName || `${it.title || 'file'}.bin`,
+          data,
+        });
+      }
+    }
+    if (entries.length === 0) {
+      pushToast('No readable files selected', 'error');
+      return;
+    }
+    const zipBlob = createMultiFileZip(entries);
+    const url = URL.createObjectURL(zipBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tray-bundle-${entries.length}.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setSelectedIds(new Set());
+    pushToast(`Downloaded ${entries.length} files as .zip`);
+  }, [selectedFiles, readItemBytes, pushToast]);
+
+  const handleBulkMergePdfs = useCallback(async () => {
+    if (selectedPdfs.length < 2) return;
+    try {
+      const merged = await PDFDocument.create();
+      for (const pdfItem of selectedPdfs) {
+        const bytes = await readItemBytes(pdfItem);
+        if (!bytes) continue;
+        const doc = await PDFDocument.load(bytes);
+        const pages = await merged.copyPages(doc, doc.getPageIndices());
+        pages.forEach((p) => merged.addPage(p));
+      }
+      const outBytes = await merged.save();
+      const file = new File(
+        [new Uint8Array(outBytes)],
+        `merged-${selectedPdfs.length}-pdfs.pdf`,
+        { type: 'application/pdf' }
+      );
+      await handleUploadFiles([file]);
+      setSelectedIds(new Set());
+      pushToast(`Merged ${selectedPdfs.length} PDFs`);
+    } catch {
+      pushToast('Failed to merge PDFs (one may be locked)', 'error');
+    }
+  }, [selectedPdfs, readItemBytes, handleUploadFiles, pushToast]);
+
+  useEffect(() => {
+    if (autoExpireRanRef.current || items.length === 0) return;
+    const p = loadPreferences();
+    if (p.autoExpireDays === 'off') return;
+    autoExpireRanRef.current = true;
+    const cutoff = Date.now() - Number(p.autoExpireDays) * 86_400_000;
+    const stale = items.filter(
+      (i) => !i.pinned && !i.archived && new Date(i.createdAt).getTime() < cutoff
+    );
+    if (stale.length === 0) return;
+    (async () => {
+      for (const it of stale) {
+        if (p.autoExpireAction === 'delete') {
+          await handleDelete(it.id);
+        } else {
+          await handleUpdate(it.id, { archived: true });
+        }
+      }
+      pushToast(
+        `Auto-${p.autoExpireAction === 'delete' ? 'deleted' : 'archived'} ${stale.length} old item${stale.length === 1 ? '' : 's'}`
+      );
+    })();
+  }, [items, handleDelete, handleUpdate, pushToast]);
+
   const hasFilters = onlyPublic || kindFilter !== 'all' || activeTag !== null;
 
   return (
@@ -787,6 +1169,16 @@ export function TrayApp({
 
       {/* Centered Single-Column Main */}
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-5 pb-12 sm:px-6">
+        {(!isOnline || pendingSyncCount > 0) && (
+          <div className="flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
+            <span>
+              {!isOnline
+                ? `Offline${pendingSyncCount > 0 ? ` · ${pendingSyncCount} change(s) queued` : ''}`
+                : `Syncing ${pendingSyncCount} queued change(s)...`}
+            </span>
+          </div>
+        )}
+
         {/* Guest -> Cloud Import Banner */}
         {mode === 'supabase' && guestImportCount > 0 && (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--tray-accent)]/40 bg-[var(--tray-surface)] px-4 py-2.5 text-xs">
@@ -815,9 +1207,11 @@ export function TrayApp({
 
         <Composer
           inputRef={composerRef}
+          defaultPinOnDrop={prefs.defaultPinOnDrop}
           onCreateText={handleCreateText}
           onUploadFiles={handleUploadFiles}
           onQuickShareText={handleQuickShareText}
+          onQuickShareFile={handleQuickShareFile}
           onSendNearbyText={(text) => {
             setDraftNearbyText(text);
             setShareModal({ open: true, item: null, fileUrl: null, tab: 'nearby' });
@@ -996,6 +1390,9 @@ export function TrayApp({
                     onZipFile={handleZipFile}
                     onTagClick={(tag) => setActiveTag(tag)}
                     onToast={(t) => pushToast(t)}
+                    selected={selectedIds.has(item.id)}
+                    selectionActive={selectedIds.size > 0}
+                    onToggleSelect={handleToggleSelect}
                   />
                 </motion.div>
               ))}
@@ -1039,9 +1436,12 @@ export function TrayApp({
         fileUrl={shareModal.fileUrl}
         initialTab={shareModal.tab}
         initialNearbyText={draftNearbyText}
+        initialNearbyFiles={draftNearbyFiles}
+        defaultShareExpiry={prefs.defaultShareExpiry}
         mode={mode}
         onClose={() => {
           setDraftNearbyText('');
+          setDraftNearbyFiles([]);
           setShareModal((s) => ({ ...s, open: false }));
         }}
         onUpdated={(updated) => {
@@ -1061,6 +1461,7 @@ export function TrayApp({
         onSignOut={handleSignOut}
         deviceName={nearby.identity?.name ?? ''}
         onRenameDevice={nearby.renameDevice}
+        onPreferencesChange={setPrefs}
         onToast={(t) => pushToast(t)}
       />
 
@@ -1081,6 +1482,14 @@ export function TrayApp({
       <PdfToolsModal
         item={pdfToolsTarget?.item ?? null}
         fileUrl={pdfToolsTarget?.fileUrl ?? null}
+        otherPdfs={items
+          .filter(
+            (i) =>
+              i.kind === 'pdf' &&
+              !i.archived &&
+              i.id !== pdfToolsTarget?.item.id
+          )
+          .map((i) => ({ item: i, getBytes: () => readItemBytes(i) }))}
         onClose={() => setPdfToolsTarget(null)}
         onSaveNew={(file) => handleUploadFiles([file])}
         onToast={(t) => pushToast(t)}
@@ -1095,10 +1504,104 @@ export function TrayApp({
         onClose={() => setLightbox(null)}
       />
 
+      <AnimatePresence>
+        {selectedIds.size > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--tray-border)] bg-[var(--tray-surface)]/95 px-4 py-2.5 text-xs shadow-2xl backdrop-blur"
+          >
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-[var(--tray-ink)]">
+                {selectedIds.size} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set(visibleItems.map((i) => i.id)))}
+                className="text-[var(--tray-accent)] hover:underline"
+              >
+                Select all
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="text-[var(--tray-muted)] hover:text-[var(--tray-ink)]"
+              >
+                Clear
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {selectedFiles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleBulkZip}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--tray-border)] bg-[var(--tray-bg)] px-2.5 py-1.5 font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                >
+                  <FileArchive className="h-3.5 w-3.5" />
+                  Zip ({selectedFiles.length})
+                </button>
+              )}
+              {selectedPdfs.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={handleBulkMergePdfs}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--tray-border)] bg-[var(--tray-bg)] px-2.5 py-1.5 font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Merge PDFs ({selectedPdfs.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleBulkArchive}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--tray-border)] bg-[var(--tray-bg)] px-2.5 py-1.5 font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]"
+              >
+                <Archive className="h-3.5 w-3.5" />
+                {showArchive ? 'Restore' : 'Archive'}
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkDelete}
+                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 font-medium text-white hover:bg-rose-700"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <ToastContainer
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
+
+      <AnimatePresence>
+        {nearby.transferState?.direction === 'receive' && !nearby.incomingOffer && (
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.96 }}
+            className="fixed inset-x-4 bottom-4 z-50 rounded-2xl border border-[var(--tray-border)] bg-[var(--tray-surface)] p-4 shadow-2xl sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-80"
+          >
+            <div className="flex items-center justify-between text-xs font-medium text-[var(--tray-ink)]">
+              <span className="truncate">Receiving {nearby.transferState.fileName}</span>
+              <span className="font-mono text-[var(--tray-muted)]">
+                {nearby.transferState.percent}%
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--tray-surface-2)]">
+              <div
+                className="h-full bg-[var(--tray-accent)] transition-all duration-150"
+                style={{ width: `${nearby.transferState.percent}%` }}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {nearby.incomingOffer && (

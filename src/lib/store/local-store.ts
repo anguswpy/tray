@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -14,6 +14,23 @@ import type {
   UpdateItemInput,
 } from '@/lib/types';
 import type { FilePayload, TrayStore } from './types';
+
+type StoredTrayItem = TrayItem & { sharePasswordHash?: string | null };
+
+function hashSharePassword(password: string): string {
+  const salt = randomBytes(16).toString('hex');
+  const hash = scryptSync(password, salt, 32).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+function verifySharePassword(password: string, stored: string): boolean {
+  const [salt, hash] = stored.split(':');
+  if (!salt || !hash) return false;
+  const candidate = scryptSync(password, salt, 32);
+  const expected = Buffer.from(hash, 'hex');
+  if (candidate.length !== expected.length) return false;
+  return timingSafeEqual(candidate, expected);
+}
 
 const DATA_DIR = process.env.VERCEL
   ? path.join(os.tmpdir(), 'tray-data')
@@ -382,13 +399,33 @@ export const localStore: TrayStore = {
     if (idx === -1) return null;
 
     const current = items[idx];
+    const slug = input.customSlug?.trim().toLowerCase();
+    if (slug) {
+      if (!/^[a-z0-9-]{3,32}$/.test(slug)) {
+        throw new Error('Slug must be 3-32 lowercase letters, numbers, or hyphens');
+      }
+      if (items.some((i, j) => j !== idx && i.shareToken === slug)) {
+        throw new Error('Slug already in use');
+      }
+    }
+
     const shouldGenerateToken =
       input.enabled && (!current.shareToken || input.regenerate);
 
-    const updated: TrayItem = {
+    let nextPasswordHash = (current as StoredTrayItem).sharePasswordHash ?? null;
+    if (input.password !== undefined) {
+      nextPasswordHash =
+        input.password && input.password.trim()
+          ? hashSharePassword(input.password.trim())
+          : null;
+    }
+
+    const updated: StoredTrayItem = {
       ...current,
       shareEnabled: input.enabled,
-      shareToken: input.enabled
+      shareToken: slug
+        ? slug
+        : input.enabled
         ? shouldGenerateToken
           ? makeShareToken()
           : current.shareToken
@@ -403,6 +440,8 @@ export const localStore: TrayStore = {
           : current.shareBurnAfterView,
       shareBurnedAt: input.regenerate ? null : current.shareBurnedAt,
       shareViews: input.regenerate ? 0 : current.shareViews,
+      sharePasswordHash: nextPasswordHash,
+      sharePasswordProtected: Boolean(nextPasswordHash),
       updatedAt: new Date().toISOString(),
     };
 
@@ -435,6 +474,19 @@ export const localStore: TrayStore = {
     const item = items[idx];
     if (isExpired(item.shareExpiresAt)) return { status: 'expired' };
     if (item.shareBurnedAt) return { status: 'burned' };
+
+    if ((item as StoredTrayItem).sharePasswordHash) {
+      return {
+        status: 'requires_password',
+        preview: {
+          kind: item.kind,
+          title: item.title,
+          fileName: item.fileName,
+          fileSize: item.fileSize,
+          shareExpiresAt: item.shareExpiresAt,
+        },
+      };
+    }
 
     if (item.shareBurnAfterView) {
       return {
@@ -475,19 +527,34 @@ export const localStore: TrayStore = {
     };
   },
 
-  async revealBurnShare(token: string): Promise<PublicShareResponse> {
+  async revealBurnShare(token: string, password?: string): Promise<PublicShareResponse> {
     const items = await readAllItems();
     const idx = items.findIndex((i) => i.shareToken === token && i.shareEnabled);
     if (idx === -1) return { status: 'not_found' };
 
-    const item = items[idx];
+    const item = items[idx] as StoredTrayItem;
     if (isExpired(item.shareExpiresAt)) return { status: 'expired' };
     if (item.shareBurnedAt) return { status: 'burned' };
 
+    if (item.sharePasswordHash) {
+      if (!password || !verifySharePassword(password, item.sharePasswordHash)) {
+        return {
+          status: 'requires_password',
+          preview: {
+            kind: item.kind,
+            title: item.title,
+            fileName: item.fileName,
+            fileSize: item.fileSize,
+            shareExpiresAt: item.shareExpiresAt,
+          },
+        };
+      }
+    }
+
     const now = new Date().toISOString();
-    const updated: TrayItem = {
+    const updated: StoredTrayItem = {
       ...item,
-      shareBurnedAt: now,
+      shareBurnedAt: item.shareBurnAfterView ? now : item.shareBurnedAt,
       shareViews: item.shareViews + 1,
       updatedAt: now,
     };
@@ -533,6 +600,14 @@ export const localStore: TrayStore = {
     const items = await readAllItems();
     const item = items.find((i) => i.shareToken === token && i.shareEnabled);
     if (!item || !item.filePath || isExpired(item.shareExpiresAt)) return null;
+
+    if ((item as StoredTrayItem).sharePasswordHash) {
+      if (!ticket) return null;
+      const ticketEntry = downloadTickets.get(ticket);
+      if (!ticketEntry || ticketEntry.token !== token || ticketEntry.expiresAt < Date.now()) {
+        return null;
+      }
+    }
 
     if (item.shareBurnAfterView) {
       if (!ticket) return null;

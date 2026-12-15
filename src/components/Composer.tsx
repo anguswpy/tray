@@ -7,13 +7,16 @@ import { extractTableMarkdownFromClipboard } from '@/lib/table-paste';
 
 export function Composer({
   inputRef,
+  defaultPinOnDrop = false,
   onCreateText,
   onUploadFiles,
   onQuickShareText,
+  onQuickShareFile,
   onSendNearbyText,
   onToast,
 }: {
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  defaultPinOnDrop?: boolean;
   onCreateText: (
     content: string,
     tags: string[],
@@ -21,15 +24,21 @@ export function Composer({
   ) => Promise<void>;
   onUploadFiles: (files: File[], tags: string[]) => Promise<void>;
   onQuickShareText?: (content: string, tags: string[]) => Promise<void>;
+  onQuickShareFile?: (file: File, tags: string[]) => Promise<void>;
   onSendNearbyText?: (text: string) => void;
   onToast: (text: string) => void;
 }) {
   const [content, setContent] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [tags, setTags] = useState<string[]>([]);
-  const [pinOnDrop, setPinOnDrop] = useState(false);
+  const [pinOnDrop, setPinOnDrop] = useState(defaultPinOnDrop);
+
+  useEffect(() => {
+    setPinOnDrop(defaultPinOnDrop);
+  }, [defaultPinOnDrop]);
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const quickShareFileRef = useRef<HTMLInputElement>(null);
   const localTextareaRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? localTextareaRef;
 
@@ -74,7 +83,7 @@ export function Composer({
       setContent('');
       setTags([]);
       setTagInput('');
-      setPinOnDrop(false);
+      setPinOnDrop(defaultPinOnDrop);
     } finally {
       setSubmitting(false);
     }
@@ -231,10 +240,36 @@ export function Composer({
             <Pin className="h-3.5 w-3.5" />
           </button>
 
+          <input
+            ref={quickShareFileRef}
+            type="file"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (file && onQuickShareFile) {
+                setSubmitting(true);
+                try {
+                  const finalTags = collectPendingTags();
+                  await onQuickShareFile(file, finalTags);
+                  setTags([]);
+                  setTagInput('');
+                } finally {
+                  setSubmitting(false);
+                }
+              }
+              e.target.value = '';
+            }}
+          />
           <button
             type="button"
             onClick={async () => {
-              if (!content.trim() || submitting) return;
+              if (submitting) return;
+              if (!content.trim()) {
+                if (onQuickShareFile) {
+                  quickShareFileRef.current?.click();
+                }
+                return;
+              }
               if (onQuickShareText) {
                 setSubmitting(true);
                 try {
@@ -243,7 +278,7 @@ export function Composer({
                   setContent('');
                   setTags([]);
                   setTagInput('');
-                  setPinOnDrop(false);
+                  setPinOnDrop(defaultPinOnDrop);
                 } finally {
                   setSubmitting(false);
                 }
@@ -251,8 +286,8 @@ export function Composer({
                 await handleSubmit({ openShare: true });
               }
             }}
-            disabled={!content.trim() || submitting}
-            title="Quick share without adding to Tray"
+            disabled={submitting || (!content.trim() && !onQuickShareFile)}
+            title="Quick share without adding to Tray (text or pick a file)"
             aria-label="Quick share without adding to Tray"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] text-[var(--tray-muted)] transition active:scale-95 hover:text-[var(--tray-ink)] disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8"
           >

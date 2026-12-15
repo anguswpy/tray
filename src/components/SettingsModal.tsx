@@ -15,6 +15,12 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
+import {
+  DEFAULT_PREFS,
+  loadPreferences,
+  savePreferences,
+  type TrayPreferences,
+} from '@/lib/preferences';
 
 type ThemeChoice = 'light' | 'dark' | 'system';
 type PaletteChoice = 'studio' | 'nordic' | 'matcha' | 'mono' | 'rose';
@@ -41,6 +47,7 @@ export function SettingsModal({
   onSignOut,
   deviceName = '',
   onRenameDevice,
+  onPreferencesChange,
   onToast,
 }: {
   open: boolean;
@@ -51,6 +58,7 @@ export function SettingsModal({
   onSignOut?: () => void;
   deviceName?: string;
   onRenameDevice?: (name: string) => Promise<void>;
+  onPreferencesChange?: (prefs: TrayPreferences) => void;
   onToast?: (msg: string) => void;
 }) {
   const [theme, setTheme] = useState<ThemeChoice>('system');
@@ -58,6 +66,7 @@ export function SettingsModal({
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [nameDraft, setNameDraft] = useState(deviceName);
+  const [prefs, setPrefs] = useState<TrayPreferences>(DEFAULT_PREFS);
 
   useEffect(() => {
     if (!open) {
@@ -77,7 +86,15 @@ export function SettingsModal({
       setPalette('studio');
     }
     setNameDraft(deviceName);
+    setPrefs(loadPreferences());
   }, [open, deviceName]);
+
+  const updatePrefs = (patch: Partial<TrayPreferences>) => {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    savePreferences(next);
+    onPreferencesChange?.(next);
+  };
 
   const applyTheme = (choice: ThemeChoice) => {
     setTheme(choice);
@@ -244,6 +261,75 @@ export function SettingsModal({
                   </div>
                 </div>
               )}
+
+              {/* Automation & Defaults */}
+              <div className="space-y-2.5 rounded-xl border border-[var(--tray-border)] p-3.5">
+                <p className="text-xs font-medium text-[var(--tray-muted)]">
+                  Automation &amp; Defaults
+                </p>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[var(--tray-ink)]">Auto-cleanup unpinned</span>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="Auto-cleanup days"
+                      value={prefs.autoExpireDays}
+                      onChange={(e) =>
+                        updatePrefs({
+                          autoExpireDays: e.target.value as TrayPreferences['autoExpireDays'],
+                        })
+                      }
+                      className="rounded-lg border border-[var(--tray-border)] bg-[var(--tray-bg)] px-2 py-1 text-xs text-[var(--tray-ink)] focus:outline-none"
+                    >
+                      <option value="off">Off</option>
+                      <option value="7">After 7 days</option>
+                      <option value="14">After 14 days</option>
+                      <option value="30">After 30 days</option>
+                    </select>
+                    {prefs.autoExpireDays !== 'off' && (
+                      <select
+                        aria-label="Auto-cleanup action"
+                        value={prefs.autoExpireAction}
+                        onChange={(e) =>
+                          updatePrefs({
+                            autoExpireAction: e.target.value as TrayPreferences['autoExpireAction'],
+                          })
+                        }
+                        className="rounded-lg border border-[var(--tray-border)] bg-[var(--tray-bg)] px-2 py-1 text-xs text-[var(--tray-ink)] focus:outline-none"
+                      >
+                        <option value="archive">Archive</option>
+                        <option value="delete">Delete</option>
+                      </select>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[var(--tray-ink)]">Default share expiry</span>
+                  <select
+                    aria-label="Default share expiry"
+                    value={prefs.defaultShareExpiry}
+                    onChange={(e) =>
+                      updatePrefs({
+                        defaultShareExpiry: e.target.value as TrayPreferences['defaultShareExpiry'],
+                      })
+                    }
+                    className="rounded-lg border border-[var(--tray-border)] bg-[var(--tray-bg)] px-2 py-1 text-xs text-[var(--tray-ink)] focus:outline-none"
+                  >
+                    <option value="1h">1 hour</option>
+                    <option value="24h">24 hours</option>
+                    <option value="7d">7 days</option>
+                    <option value="never">Never</option>
+                  </select>
+                </div>
+                <label className="flex cursor-pointer items-center justify-between gap-2 text-xs">
+                  <span className="text-[var(--tray-ink)]">Pin new drops by default</span>
+                  <input
+                    type="checkbox"
+                    checked={prefs.defaultPinOnDrop}
+                    onChange={(e) => updatePrefs({ defaultPinOnDrop: e.target.checked })}
+                    className="h-4 w-4 accent-[var(--tray-accent)]"
+                  />
+                </label>
+              </div>
 
               {/* Sync & Cloud */}
               <div className="rounded-xl border border-[var(--tray-border)] p-3.5">

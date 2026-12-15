@@ -12,9 +12,12 @@ export function NearbyPanel({
   connected,
   sendingTo,
   transferProgress,
+  transferState,
   preloadedItem,
   initialText = '',
+  initialFiles = [],
   onSendToPeer,
+  onSendFilesToPeer,
   onRenameDevice,
   onToast,
 }: {
@@ -23,8 +26,16 @@ export function NearbyPanel({
   connected: boolean;
   sendingTo: string | null;
   transferProgress: number | null;
+  transferState?: {
+    direction: 'send' | 'receive';
+    fileName: string;
+    percent: number;
+    currentIndex: number;
+    totalFiles: number;
+  } | null;
   preloadedItem: { item: TrayItem; fileUrl: string | null } | null;
   initialText?: string;
+  initialFiles?: File[];
   onSendToPeer: (
     peerId: string,
     payload: {
@@ -35,17 +46,22 @@ export function NearbyPanel({
       title?: string;
     }
   ) => Promise<void>;
+  onSendFilesToPeer?: (peerId: string, files: File[]) => Promise<void>;
   onRenameDevice?: (newName: string) => Promise<void>;
   onToast: (text: string) => void;
 }) {
   const [quickText, setQuickText] = useState(initialText);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>(initialFiles);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
 
   useEffect(() => {
     if (initialText) setQuickText(initialText);
   }, [initialText]);
+
+  useEffect(() => {
+    if (initialFiles.length > 0) setSelectedFiles(initialFiles);
+  }, [initialFiles]);
 
   const handleSend = async (peerId: string) => {
     try {
@@ -56,9 +72,15 @@ export function NearbyPanel({
         });
         return;
       }
-      if (selectedFile) {
-        await onSendToPeer(peerId, { file: selectedFile });
-        setSelectedFile(null);
+      if (selectedFiles.length > 0) {
+        if (onSendFilesToPeer) {
+          await onSendFilesToPeer(peerId, selectedFiles);
+        } else {
+          for (const f of selectedFiles) {
+            await onSendToPeer(peerId, { file: f });
+          }
+        }
+        setSelectedFiles([]);
         return;
       }
       if (quickText.trim()) {
@@ -169,22 +191,50 @@ export function NearbyPanel({
           <div className="flex items-center justify-between">
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--tray-border)] bg-[var(--tray-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--tray-ink)] hover:bg-[var(--tray-surface-2)]">
               <Paperclip className="h-3.5 w-3.5" />
-              {selectedFile ? selectedFile.name : 'Attach file'}
+              {selectedFiles.length === 0
+                ? 'Attach files'
+                : selectedFiles.length === 1
+                ? selectedFiles[0].name
+                : `${selectedFiles.length} files selected`}
               <input
                 type="file"
+                multiple
                 className="hidden"
-                onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => setSelectedFiles(Array.from(e.target.files ?? []))}
               />
             </label>
-            {selectedFile && (
+            {selectedFiles.length > 0 && (
               <button
                 type="button"
-                onClick={() => setSelectedFile(null)}
+                onClick={() => setSelectedFiles([])}
                 className="text-[11px] text-[var(--tray-muted)] hover:underline"
               >
                 Clear
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {transferState && (
+        <div className="space-y-1 rounded-xl border border-[var(--tray-border)] bg-[var(--tray-bg)] px-3.5 py-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="truncate font-medium text-[var(--tray-ink)]">
+              {transferState.direction === 'send' ? 'Sending' : 'Receiving'}{' '}
+              {transferState.fileName}
+              {transferState.totalFiles > 1
+                ? ` (${transferState.currentIndex}/${transferState.totalFiles})`
+                : ''}
+            </span>
+            <span className="font-mono text-[11px] text-[var(--tray-muted)]">
+              {transferState.percent}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--tray-surface-2)]">
+            <div
+              className="h-full bg-[var(--tray-accent)] transition-all duration-150"
+              style={{ width: `${transferState.percent}%` }}
+            />
           </div>
         </div>
       )}

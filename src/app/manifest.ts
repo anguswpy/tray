@@ -25,12 +25,19 @@ export default function manifest(): MetadataRoute.Manifest {
       },
     ],
     share_target: {
-      action: '/share-target',
-      method: 'GET',
+      action: '/api/share-target',
+      method: 'POST',
+      enctype: 'multipart/form-data',
       params: {
         title: 'title',
         text: 'text',
         url: 'url',
+        files: [
+          {
+            name: 'files',
+            accept: ['image/*', 'application/pdf', 'audio/*', 'video/*', '*/*'],
+          },
+        ],
       },
     },
   };

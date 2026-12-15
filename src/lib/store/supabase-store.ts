@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { computeExpiryIso, detectFileKind, detectTextKind, normalizeTags } from '@/lib/detect';
 import { enrichUrlMeta } from '@/lib/link-preview';
@@ -149,7 +149,11 @@ export const supabaseStore: TrayStore = {
       .eq('user_id', userId)
       .maybeSingle();
 
-    if (error || !data) return null;
+    if (error) {
+      if (error.code === '23505') throw new Error('Slug already in use');
+      return null;
+    }
+    if (!data) return null;
     return mapRow(data as DbRow);
   },
 
@@ -254,7 +258,11 @@ export const supabaseStore: TrayStore = {
       .select('*')
       .maybeSingle();
 
-    if (error || !data) return null;
+    if (error) {
+      if (error.code === '23505') throw new Error('Slug already in use');
+      return null;
+    }
+    if (!data) return null;
     return mapRow(data as DbRow);
   },
 
@@ -286,8 +294,23 @@ export const supabaseStore: TrayStore = {
       share_enabled: input.enabled,
     };
 
-    if (input.enabled && shouldGen) {
+    const slug = input.customSlug?.trim().toLowerCase();
+    if (slug) {
+      if (!/^[a-z0-9-]{3,32}$/.test(slug)) {
+        throw new Error('Slug must be 3-32 lowercase letters, numbers, or hyphens');
+      }
+      patch.share_token = slug;
+    } else if (input.enabled && shouldGen) {
       patch.share_token = makeShareToken();
+    }
+    if (input.password !== undefined) {
+      if (input.password && input.password.trim()) {
+        const salt = randomBytes(16).toString('hex');
+        const hash = scryptSync(input.password.trim(), salt, 32).toString('hex');
+        patch.share_password_hash = `${salt}:${hash}`;
+      } else {
+        patch.share_password_hash = null;
+      }
     }
     if (input.expiresIn !== undefined) {
       patch.share_expires_at = computeExpiryIso(input.expiresIn);
@@ -308,7 +331,11 @@ export const supabaseStore: TrayStore = {
       .select('*')
       .maybeSingle();
 
-    if (error || !data) return null;
+    if (error) {
+      if (error.code === '23505') throw new Error('Slug already in use');
+      return null;
+    }
+    if (!data) return null;
     return mapRow(data as DbRow);
   },
 
@@ -338,7 +365,7 @@ export const supabaseStore: TrayStore = {
     return data as PublicShareResponse;
   },
 
-  async revealBurnShare(token: string): Promise<PublicShareResponse> {
+  async revealBurnShare(token: string, _password?: string): Promise<PublicShareResponse> {
     const anon = createAnonClient();
     const { data, error } = await anon.rpc('reveal_burn_tray_share', {
       p_token: token,

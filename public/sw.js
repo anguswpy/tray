@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tray-shell-v1';
+const CACHE_NAME = 'tray-shell-v2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -27,6 +27,14 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(event.request)
+      .then((res) => {
+        if (res.ok && (url.pathname === '/' || url.pathname.startsWith('/_next/static/') || url.pathname.startsWith('/icons/'))) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

@@ -27,6 +27,6 @@ export interface TrayStore {
   updateShare(userId: string, id: string, input: ShareConfigInput): Promise<TrayItem | null>;
   readFile(userId: string, id: string): Promise<FilePayload | null>;
   getPublicShare(token: string, countView?: boolean): Promise<PublicShareResponse>;
-  revealBurnShare(token: string): Promise<PublicShareResponse>;
+  revealBurnShare(token: string, password?: string): Promise<PublicShareResponse>;
   readPublicShareFile(token: string, ticket?: string | null): Promise<FilePayload | null>;
 }

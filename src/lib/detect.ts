@@ -314,3 +314,19 @@ export function stripTrackingParams(rawUrl: string): string {
     return rawUrl;
   }
 }
+
+export function isAudioFile(
+  mimeType?: string | null,
+  fileName?: string | null
+): boolean {
+  if (mimeType?.toLowerCase().startsWith('audio/')) return true;
+  return /\.(mp3|m4a|wav|ogg|flac|aac)$/i.test(fileName || '');
+}
+
+export function isVideoFile(
+  mimeType?: string | null,
+  fileName?: string | null
+): boolean {
+  if (mimeType?.toLowerCase().startsWith('video/')) return true;
+  return /\.(mp4|mov|webm|m4v|mkv)$/i.test(fileName || '');
+}
